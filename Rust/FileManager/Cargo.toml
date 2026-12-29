@@ -11,9 +11,19 @@ publish = false
 name = "sevenzz_frontend"
 path = "src/lib.rs"
 
+[[bin]]
+name = "sevenzz-frontend"
+path = "src/main.rs"
+
 [dependencies]
+# Window, widgets, drag and drop, accessibility tree.
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "glow", "system_fonts"] }
 # mkdtemp, renamex_np, extended attributes, signals.
 libc = "0.2"
+# Native menu bar.
+muda = { version = "0.22", default-features = false }
+# Native open panels.
+rfd = { version = "0.18", default-features = false }
 
 [profile.release]
 lto = "thin"

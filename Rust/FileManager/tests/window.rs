@@ -1,0 +1,312 @@
+// tests/window.rs
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+//! Uses the window without a screen. The tests find buttons and rows in the accessibility
+//! tree, as a screen reader does, and click on them. They need an installed `7zz`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, accesskit, pos2,
+    vec2,
+};
+use sevenzz_frontend::ui::{App, text};
+
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        fs::read(&self.0).map_err(|error| error.to_string())
+    }
+}
+
+struct Window {
+    ctx: Context,
+    app: App,
+    time: f64,
+    /// The label or value, the place, and whether a click has an effect.
+    elements: Vec<(String, Rect, bool)>,
+    folder: PathBuf,
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+impl Window {
+    fn new(name: &str) -> Self {
+        let name = format!("7zz-frontend-window-{}-{name}", std::process::id());
+        let folder = std::env::temp_dir().canonicalize().unwrap().join(name);
+        fs::create_dir(&folder).unwrap();
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let app = App::new(&ctx, None, Vec::new());
+        let mut window = Self { ctx, app, time: 0.0, elements: Vec::new(), folder };
+        window.wait_for(text::EMPTY_TITLE);
+        window
+    }
+
+    fn write(&self, name: &str, contents: &str) -> PathBuf {
+        let path = self.folder.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, contents).unwrap();
+        path
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.folder.join(name)).unwrap()
+    }
+
+    fn frame(&mut self, events: Vec<Event>, files: &[PathBuf]) {
+        self.time += 1.0 / 60.0;
+        let input = RawInput {
+            time: Some(self.time),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(860.0, 560.0))),
+            events,
+            dropped_files: files
+                .iter()
+                .map(|path| Arc::new(Dropped(path.clone())) as egui::DroppedFileHandle)
+                .collect(),
+            focused: true,
+            ..RawInput::default()
+        };
+        let app = &mut self.app;
+        let ctx = self.ctx.clone();
+        app.update(&ctx);
+        let mut output = ctx.run_ui(input, |ui| app.show(ui));
+        output.textures_delta.clear(); // Nothing is painted here.
+        if let Some(update) = output.platform_output.accesskit_update {
+            self.elements = update.nodes.iter().filter_map(|(_, node)| describe(node)).collect();
+        }
+    }
+
+    fn has(&self, label: &str) -> bool {
+        self.elements.iter().any(|(text, ..)| text.contains(label))
+    }
+
+    fn wait_for(&mut self, label: &str) {
+        let start = Instant::now();
+        while !self.has(label) {
+            assert!(start.elapsed() < Duration::from_secs(5), "no {label:?}: {:#?}", self.elements);
+            std::thread::sleep(Duration::from_millis(5));
+            self.frame(Vec::new(), &[]);
+        }
+        // Dialogs need a second pass until they have their final place.
+        self.frame(Vec::new(), &[]);
+    }
+
+    fn click_with(&mut self, label: &str, count: usize, modifiers: Modifiers) {
+        let place = |(text, rect, enabled): &(String, Rect, bool)| {
+            (*enabled && (text == label || text.starts_with(&format!("{label}, "))))
+                .then(|| rect.center())
+        };
+        // The last element is in front.
+        let position = self.elements.iter().rev().find_map(place);
+        let pos = position.unwrap_or_else(|| panic!("no {label:?}: {:#?}", self.elements));
+        self.time += 1.0; // Otherwise it could count as part of a double click.
+        self.frame(vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(pos)], &[]);
+        for _ in 0..count {
+            for pressed in [true, false] {
+                let button = PointerButton::Primary;
+                self.frame(vec![Event::PointerButton { pos, button, pressed, modifiers }], &[]);
+            }
+        }
+        self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)], &[]);
+    }
+
+    fn click(&mut self, label: &str) {
+        self.click_with(label, 1, Modifiers::NONE);
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers) {
+        let event =
+            |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+        self.frame(vec![event(true)], &[]);
+        self.frame(vec![event(false)], &[]);
+    }
+
+    fn enter(&mut self, content: &str) {
+        self.frame(vec![Event::Text(content.into())], &[]);
+        self.frame(Vec::new(), &[]);
+    }
+
+    fn drop_files(&mut self, files: &[PathBuf]) {
+        self.frame(Vec::new(), files);
+    }
+}
+
+fn describe(node: &accesskit::Node) -> Option<(String, Rect, bool)> {
+    let text = node.label().or(node.value())?.to_owned();
+    let bounds = node.bounds()?;
+    let rect = Rect::from_min_max(
+        pos2(bounds.x0 as f32, bounds.y0 as f32),
+        pos2(bounds.x1 as f32, bounds.y1 as f32),
+    );
+    let usable = !node.is_disabled()
+        && node.supports_action(accesskit::Action::Click)
+        && node.role() != accesskit::Role::Label;
+    Some((text, rect, usable))
+}
+
+#[test]
+fn create_browse_extract_and_test() {
+    let mut window = Window::new("basic");
+    let files = [
+        window.write("in/a.txt", "a"),
+        window.write("in/b.txt", "b"),
+        window.write("in/folder/c.txt", "c").parent().unwrap().to_owned(),
+    ];
+
+    // Dropped files start a new archive, and more files can be added.
+    window.drop_files(&files[..2]);
+    window.wait_for(text::CREATE_TITLE);
+    assert!(window.has("Items: 2") && window.has("a.txt"));
+    window.drop_files(&files[2..]);
+    window.wait_for("Items: 3");
+    window.click("zip");
+    window.click(text::CREATE);
+    window.wait_for("Created “in.zip”");
+    let archive = window.folder.join("in/in.zip");
+    assert!(archive.exists());
+
+    // A dropped archive opens.
+    window.drop_files(std::slice::from_ref(&archive));
+    window.wait_for("folder, 1 B");
+    assert!(window.has("3 items, 3 B"));
+    window.click_with("folder", 2, Modifiers::NONE);
+    window.wait_for("c.txt, 1 B");
+    assert!(!window.has("a.txt"));
+    window.click(text::ENCLOSING_FOLDER);
+    window.wait_for("a.txt, 1 B");
+
+    window.click(text::TEST);
+    window.wait_for(text::TEST_GOOD);
+    window.click(text::OK);
+
+    // Only the selected items.
+    window.click("a.txt");
+    window.click_with("folder", 1, Modifiers::COMMAND);
+    window.wait_for("2 items selected");
+    window.click(text::EXTRACT_SELECTED);
+    window.wait_for(text::IN_NEW_FOLDER);
+    window.click(text::IN_NEW_FOLDER);
+    window.click(text::EXTRACT);
+    window.wait_for("Extracted to ");
+    // The checkbox made the new folder, which has the name of the archive.
+    assert_eq!(window.read("in/in/folder/c.txt"), "c");
+    assert!(!window.folder.join("in/in/b.txt").exists());
+
+    // Everything, over the items from before.
+    window.write("in/in/a.txt", "old");
+    window.click(text::EXTRACT_ALL);
+    window.wait_for(text::EXTRACT_TO);
+    window.click(text::EXTRACT);
+    window.wait_for(text::CONFLICT_TITLE);
+    assert!(window.has("a.txt") && !window.folder.join("in/in/b.txt").exists());
+    window.click(text::KEEP_BOTH);
+    window.wait_for("Extracted to ");
+    assert_eq!(window.read("in/in/a.txt"), "old");
+    assert_eq!(window.read("in/in/a 2.txt"), "a");
+    assert_eq!(window.read("in/in/b.txt"), "b");
+}
+
+#[test]
+fn passwords_and_keyboard() {
+    let mut window = Window::new("password");
+    let file = window.write("in/secret.txt", "s");
+    window.drop_files(&[file]);
+    window.wait_for(text::CREATE_TITLE);
+    window.click(text::PASSWORD);
+    window.enter("päss");
+    window.click(text::HIDE_NAMES);
+    window.click(text::CREATE);
+    window.wait_for(text::PASSWORD_DIFFERENT);
+    window.click(text::PASSWORD_REPEAT);
+    window.enter("päss");
+    window.click(text::CREATE);
+    window.wait_for("Created “secret.7z”");
+
+    // A password dialog has the focus, so typing works at once.
+    window.drop_files(&[window.folder.join("in/secret.7z")]);
+    window.wait_for(text::PASSWORD_TITLE);
+    window.enter("wrong");
+    window.key(Key::Enter, Modifiers::NONE);
+    window.wait_for(text::PASSWORD_WRONG);
+    assert!(!window.has("päss") && !window.has("wrong"));
+    window.enter("päss");
+    window.key(Key::Enter, Modifiers::NONE);
+    window.wait_for("secret.txt, 1 B");
+
+    // The password is remembered for this archive.
+    window.click(text::TEST);
+    window.wait_for(text::TEST_GOOD);
+    window.key(Key::Enter, Modifiers::NONE);
+    window.key(Key::A, Modifiers::COMMAND);
+    window.wait_for("1 item selected");
+    window.click(text::EXTRACT_ALL);
+    window.wait_for(text::EXTRACT_TO);
+    window.key(Key::Escape, Modifiers::NONE);
+    assert!(!window.has(text::EXTRACT_TO));
+
+    // An existing archive is replaced only after a question.
+    window.drop_files(&[window.folder.join("in/secret.txt")]);
+    window.wait_for(text::CREATE_TITLE);
+    let before = fs::read(window.folder.join("in/secret.7z")).unwrap();
+    window.click(text::CREATE);
+    window.wait_for("already exists. Do you want to replace it?");
+    window.click(text::CANCEL);
+    assert!(window.has(text::CREATE_TITLE));
+    assert_eq!(fs::read(window.folder.join("in/secret.7z")).unwrap(), before);
+    window.click(text::CREATE);
+    window.click(text::REPLACE);
+    window.wait_for("Created “secret.7z”");
+    assert_ne!(fs::read(window.folder.join("in/secret.7z")).unwrap(), before);
+}
+
+#[test]
+fn errors_and_cancel() {
+    let mut window = Window::new("errors");
+    let broken = window.write("in/broken.zip", "this is not a zip archive");
+    window.drop_files(&[broken]);
+    window.wait_for(text::FAILED_TITLE);
+    window.click(text::OK);
+    assert!(!window.has(text::FAILED_TITLE));
+
+    // A file that takes long enough to press the button.
+    let mut state = 1u64;
+    let noise: Vec<u8> = (0..12_000_000)
+        .flat_map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.to_le_bytes()
+        })
+        .collect();
+    let file = window.write("in/noise.bin", "");
+    fs::write(&file, noise).unwrap();
+    window.drop_files(&[file]);
+    window.wait_for(text::CREATE_TITLE);
+    window.click(text::CREATE);
+    window.wait_for("Creating “noise.7z”");
+    window.click(text::CANCEL);
+    window.wait_for(text::EMPTY_TITLE);
+    while window.has("Creating “noise.7z”") {
+        window.frame(Vec::new(), &[]);
+    }
+    let mut names: Vec<_> = fs::read_dir(window.folder.join("in"))
+        .unwrap()
+        .map(|item| item.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["broken.zip", "noise.bin"]);
+}

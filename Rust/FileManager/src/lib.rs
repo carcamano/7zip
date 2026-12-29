@@ -4,3 +4,4 @@
 //! An unofficial macOS window for an installed `7zz` program.
 
 pub mod engine;
+pub mod ui;
