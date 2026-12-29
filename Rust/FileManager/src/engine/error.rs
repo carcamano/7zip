@@ -15,7 +15,7 @@ pub enum Error {
     Cancelled,
     PasswordRequired,
     WrongPassword,
-    /// Encrypted data could not be read. `7zz` cannot tell a wrong password from damaged data.
+    /// Some encrypted items could not be read. `7zz` cannot tell a wrong password from damaged data.
     WrongPasswordOrDamaged(String),
     /// The text cannot be used as a password.
     InvalidPassword,
@@ -23,8 +23,11 @@ pub enum Error {
     InvalidZipPassword,
     /// The file is not an archive that `7zz` can read.
     NotArchive(String),
-    /// The archive was read, but some data is damaged or unsupported.
+    /// The archive was read, but some data is damaged.
     Damaged(String),
+    /// Some items could not be read or written for another reason, such as an unsupported
+    /// method or a name that is too long.
+    Incomplete(String),
     /// These selected items could not be extracted on their own.
     SelectionNotFound(Vec<String>),
     /// Two items to add have the same name.
@@ -52,6 +55,32 @@ impl Error {
         let path = path.into();
         move |error| Self::Io(path, error)
     }
+
+    /// The messages of `7zz`, if it continued after a problem with some items.
+    pub fn item_problems(&self) -> Option<&str> {
+        match self {
+            Self::WrongPasswordOrDamaged(detail)
+            | Self::Damaged(detail)
+            | Self::Incomplete(detail) => Some(detail),
+            _ => None,
+        }
+    }
+}
+
+const ITEM_WRONG_PASSWORD: &str = "ERROR: Wrong password";
+const ITEM_WRONG_PASSWORD_OR_DAMAGED: [&str; 3] = [
+    ITEM_WRONG_PASSWORD,
+    "ERROR: CRC Failed in encrypted file. Wrong password?",
+    "ERROR: Data Error in encrypted file. Wrong password?",
+];
+
+/// Whether the password is wrong for all of the `encrypted` items. In a zip archive each item
+/// has its own check of the password, so `7zz` can refuse one and read the others.
+pub fn every_item_refused(stderr: &str, encrypted: usize) -> bool {
+    let failed = stderr
+        .lines()
+        .filter(|line| ITEM_WRONG_PASSWORD_OR_DAMAGED.iter().any(|text| line.starts_with(text)));
+    stderr.lines().any(|line| line.starts_with(ITEM_WRONG_PASSWORD)) && failed.count() >= encrypted
 }
 
 /// Works out what went wrong from the exit code and the error stream.
@@ -61,14 +90,23 @@ impl Error {
 pub fn classify(code: Option<i32>, stderr: &str, password_given: bool) -> Error {
     // The messages come first in a line and a file name can only follow, so a file that is
     // called "Wrong password" is not mistaken for this error.
-    const WRONG_PASSWORD: [&str; 3] = [
-        "ERROR: Wrong password",
+    const WRONG_PASSWORD: [&str; 2] = [
         "Cannot open encrypted archive. Wrong password?",
         "Headers Error in encrypted archive. Wrong password?",
     ];
-    const WRONG_PASSWORD_OR_DAMAGED: [&str; 2] = [
-        "ERROR: CRC Failed in encrypted file. Wrong password?",
-        "ERROR: Data Error in encrypted file. Wrong password?",
+    const DAMAGED: [&str; 11] = [
+        "ERROR: CRC Failed",
+        "ERROR: Data Error",
+        "ERROR: Headers Error",
+        "ERROR: Unavailable data",
+        "ERROR: Unexpected end of data",
+        "ERROR: There are some data after the end of the payload data",
+        // These are about the archive and not about one item.
+        "Headers Error",
+        "Unavailable start of archive",
+        "Unexpected end of archive",
+        "Data Error",
+        "CRC Error",
     ];
     let has = |prefix: &str| stderr.lines().any(|line| line.starts_with(prefix));
 
@@ -85,7 +123,7 @@ pub fn classify(code: Option<i32>, stderr: &str, password_given: bool) -> Error 
         return if password_given { Error::WrongPassword } else { Error::PasswordRequired };
     }
     let detail = summarize(stderr);
-    if WRONG_PASSWORD_OR_DAMAGED.iter().any(|message| has(message)) {
+    if ITEM_WRONG_PASSWORD_OR_DAMAGED.iter().any(|message| has(message)) {
         return if password_given {
             Error::WrongPasswordOrDamaged(detail)
         } else {
@@ -100,8 +138,13 @@ pub fn classify(code: Option<i32>, stderr: &str, password_given: bool) -> Error 
     {
         return Error::NotArchive(detail);
     }
-    if code == Some(2) && has("ERROR: ") && !has("System ERROR:") {
-        return Error::Damaged(detail);
+    if code == Some(2) && !has("System ERROR:") {
+        if DAMAGED.iter().any(|message| has(message)) {
+            return Error::Damaged(detail);
+        }
+        if has("ERROR: ") {
+            return Error::Incomplete(detail);
+        }
     }
     if detail.is_empty() {
         let code = code.map_or("a signal".to_owned(), |code| format!("code {code}"));
@@ -131,7 +174,7 @@ mod tests {
     fn password_errors() {
         assert!(matches!(classify(Some(255), "Break signaled", false), Error::PasswordRequired));
         let wrong = "ERROR: Wrong password : a.txt";
-        assert!(matches!(classify(Some(2), wrong, true), Error::WrongPassword));
+        assert!(matches!(classify(Some(2), wrong, true), Error::WrongPasswordOrDamaged(_)));
         assert!(matches!(classify(Some(2), wrong, false), Error::PasswordRequired));
         let list = "ERROR: /tmp/a.7z : Cannot open encrypted archive. Wrong password?";
         assert!(matches!(classify(Some(2), list, true), Error::WrongPassword));
@@ -146,6 +189,29 @@ mod tests {
             let error = classify(Some(2), &text, true);
             assert!(matches!(error, Error::WrongPasswordOrDamaged(detail) if detail == text));
             assert!(matches!(classify(Some(2), &text, false), Error::PasswordRequired));
+        }
+    }
+
+    #[test]
+    fn a_password_is_wrong_only_if_every_item_is_refused() {
+        let wrong = "ERROR: Wrong password : a\n";
+        let damaged = "ERROR: CRC Failed in encrypted file. Wrong password? : b\n";
+        assert!(every_item_refused(wrong, 1));
+        assert!(!every_item_refused(wrong, 2));
+        assert!(every_item_refused(&format!("{wrong}{damaged}"), 2));
+        assert!(!every_item_refused(damaged, 1));
+    }
+
+    #[test]
+    fn only_data_errors_are_damage() {
+        for text in ["ERROR: Unexpected end of data : a", "ERRORS:\nUnexpected end of archive"] {
+            assert!(matches!(classify(Some(2), text, false), Error::Damaged(_)), "{text}");
+        }
+        for text in [
+            "ERROR: Unsupported Method : Data Error",
+            "ERROR: Cannot open output file : errno=63 : File name too long : data/a",
+        ] {
+            assert!(matches!(classify(Some(2), text, false), Error::Incomplete(_)), "{text}");
         }
     }
 

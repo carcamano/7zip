@@ -220,7 +220,7 @@ impl App {
             }
             (Protected::Test, Some(archive)) => Job::start(ctx, text::testing(&name), move |job| {
                 let (password, progress) = (password.as_ref(), job.progress());
-                Outcome::Tested(engine.test(&archive.path, password, &job.cancel, progress))
+                Outcome::Tested(engine.test(&archive, password, &job.cancel, progress))
             }),
             (_, None) => return,
         };

@@ -57,9 +57,16 @@ without a screen.
 there are many, and wildcards are off (`-spd`).
 
 **Passwords.** A password is written to the standard input of `7zz`. It is never an argument,
-where other programs could see it, and it is not saved. For some encrypted archives `7zz`
-cannot tell a wrong password from damaged data. Then the window says so, shows the message of
-`7zz`, and offers to keep the files that could be extracted.
+where other programs could see it, and it is not saved. If a zip
+archive refuses the password for every encrypted item, or an archive with hidden names does not
+open, the window asks again. In other cases `7zz` cannot tell a wrong password from damaged
+data, and one zip archive can have items with different passwords. Then the window says so and
+shows the message of `7zz`.
+
+**Problems with some items.** Damaged data, an unsupported method or a name that is too long can
+affect only a part of an archive. The window shows which items `7zz` reported, and offers to keep
+the files that could be extracted. It calls the archive damaged only if `7zz` found an error in
+the data.
 
 **Extraction.** `7zz` extracts to a private folder next to the destination. The result is moved
 into place only when it is complete, so a cancelled operation leaves nothing behind. Existing

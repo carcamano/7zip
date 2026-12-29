@@ -11,7 +11,8 @@ use std::time::Instant;
 use eframe::egui;
 
 use crate::engine::{
-    Archive, CancelToken, ConflictPolicy, Decisions, Engine, ExtractSummary, Progress, Result, Tree,
+    Archive, CancelToken, ConflictPolicy, Decisions, Engine, Error, ExtractSummary, Progress,
+    Result, Tree,
 };
 
 /// The result of a finished operation.
@@ -26,7 +27,7 @@ pub enum Outcome {
 
 pub enum Question {
     Conflicts(Vec<PathBuf>),
-    KeepDamaged { detail: String, password_in_doubt: bool },
+    KeepDamaged(Error),
 }
 
 pub enum Answer {
@@ -74,9 +75,8 @@ impl Decisions for &Reporter {
         }
     }
 
-    fn keep_damaged(&mut self, detail: &str, password_in_doubt: bool) -> bool {
-        let question = Question::KeepDamaged { detail: detail.to_owned(), password_in_doubt };
-        matches!(self.ask(question), Some(Answer::KeepDamaged(true)))
+    fn keep_damaged(&mut self, error: Error) -> bool {
+        matches!(self.ask(Question::KeepDamaged(error)), Some(Answer::KeepDamaged(true)))
     }
 }
 
@@ -138,7 +138,7 @@ impl Job {
 
     /// Whether the open question says that the password can be wrong.
     pub fn doubts_password(&self) -> bool {
-        matches!(self.question, Some(Question::KeepDamaged { password_in_doubt: true, .. }))
+        matches!(self.question, Some(Question::KeepDamaged(Error::WrongPasswordOrDamaged(_))))
     }
 
     pub fn answer(&mut self, answer: Answer) {

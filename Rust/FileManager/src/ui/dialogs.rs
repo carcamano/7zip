@@ -99,9 +99,7 @@ pub fn progress(ctx: &egui::Context, job: &mut Job) {
     if let Some(question) = &job.question {
         let answer = match question {
             Question::Conflicts(paths) => conflicts(ctx, paths),
-            Question::KeepDamaged { detail, password_in_doubt } => {
-                keep_damaged(ctx, detail, *password_in_doubt)
-            }
+            Question::KeepDamaged(error) => keep_damaged(ctx, error),
         };
         if let Some(answer) = answer {
             job.answer(answer);
@@ -162,12 +160,11 @@ fn conflicts(ctx: &egui::Context, paths: &[PathBuf]) -> Option<Answer> {
     Some(Answer::Conflicts(policy))
 }
 
-fn keep_damaged(ctx: &egui::Context, problems: &str, password_in_doubt: bool) -> Option<Answer> {
-    let title = if password_in_doubt { text::PASSWORD_OR_DAMAGED } else { text::DAMAGED_TITLE };
+fn keep_damaged(ctx: &egui::Context, error: &Error) -> Option<Answer> {
     let (clicked, escape) = modal(ctx, "damaged", |ui| {
-        ui.heading(title);
-        ui.label(text::DAMAGED_TEXT);
-        detail(ui, "damaged text", problems);
+        ui.heading(text::keep_title(error));
+        ui.label(text::KEEP_TEXT);
+        detail(ui, "damaged text", error.item_problems().unwrap_or_default());
         buttons(ui, [(text::KEEP_FILES, true), (text::DISCARD, true)])
     });
     match clicked {

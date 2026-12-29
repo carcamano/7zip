@@ -84,14 +84,23 @@ pub const CONFLICT_HINT: &str =
     "“Keep Both” gives the new items another name. “Skip” leaves the existing items as they are.";
 pub const DAMAGED_TITLE: &str = "Some items are damaged";
 pub const PASSWORD_OR_DAMAGED: &str = "The password is wrong or the data is damaged";
-pub const DAMAGED_TEXT: &str =
-    "Do you want to keep what could be extracted? The damaged files can be incomplete.";
+pub const INCOMPLETE_TITLE: &str = "Some items could not be read or written";
+pub const KEEP_TEXT: &str =
+    "Do you want to keep what could be extracted? The files named here can be empty or incomplete.";
 pub const KEEP_FILES: &str = "Keep Files";
 pub const DISCARD: &str = "Discard";
 
 pub const TEST_GOOD: &str = "The test found no errors.";
 pub const DONE_WITH_NOTES: &str = "Finished with notes";
 pub const FAILED_TITLE: &str = "The operation failed";
+
+pub fn keep_title(error: &Error) -> &'static str {
+    match error {
+        Error::WrongPasswordOrDamaged(_) => PASSWORD_OR_DAMAGED,
+        Error::Damaged(_) => DAMAGED_TITLE,
+        _ => INCOMPLETE_TITLE,
+    }
+}
 
 pub fn format_name(format: Format) -> &'static str {
     match format {
@@ -178,7 +187,7 @@ pub fn created(name: &str) -> String {
 pub fn extract_notes(summary: &ExtractSummary) -> String {
     let mut notes = Vec::new();
     if !summary.damaged.is_empty() {
-        notes.push(format!("Some files could not be read correctly:\n{}", summary.damaged));
+        notes.push(format!("{INCOMPLETE_TITLE}:\n{}", summary.damaged));
     }
     if !summary.refused_links.is_empty() {
         notes.push(format!(
@@ -232,6 +241,7 @@ pub fn error(error: &Error) -> String {
             format!("The file is not an archive that 7zz can read, or it is damaged.\n\n{detail}")
         }
         Error::Damaged(detail) => format!("The archive is damaged.\n\n{detail}"),
+        Error::Incomplete(detail) => format!("{INCOMPLETE_TITLE}.\n\n{detail}"),
         Error::SelectionNotFound(names) => format!(
             "These items cannot be extracted on their own, because their names contain special \
              characters. Extract the whole archive instead.\n\n{}",

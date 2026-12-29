@@ -64,7 +64,8 @@ struct Answers {
     policy: Option<ConflictPolicy>,
     keep_damaged: bool,
     asked: Vec<PathBuf>,
-    password_in_doubt: bool,
+    /// The error of the last question about incomplete items.
+    problem: Option<Error>,
 }
 
 impl Decisions for Answers {
@@ -73,14 +74,14 @@ impl Decisions for Answers {
         self.policy
     }
 
-    fn keep_damaged(&mut self, _detail: &str, password_in_doubt: bool) -> bool {
-        self.password_in_doubt = password_in_doubt;
+    fn keep_damaged(&mut self, error: Error) -> bool {
+        self.problem = Some(error);
         self.keep_damaged
     }
 }
 
 fn answers(policy: Option<ConflictPolicy>) -> Answers {
-    Answers { policy, keep_damaged: false, asked: Vec::new(), password_in_doubt: false }
+    Answers { policy, keep_damaged: false, asked: Vec::new(), problem: None }
 }
 
 fn engine() -> Engine {
@@ -316,7 +317,7 @@ fn passwords() {
         assert!(archive.is_encrypted());
 
         let test =
-            |password: Option<&Password>| engine.test(&output, password, &no_cancel(), |_| {});
+            |password: Option<&Password>| engine.test(&archive, password, &no_cancel(), |_| {});
         assert_eq!(test(secret_password.as_ref()).unwrap(), "");
         // Without hidden names, 7z has nothing to check a password with except the data.
         let is_refusal = |error: &Error| match error {
@@ -366,13 +367,13 @@ fn damaged_archives() {
     bad[at] = b'X';
     fs::write(&output, &bad).unwrap();
 
-    let result = engine().test(&output, None, &no_cancel(), |_| {});
+    let archive = open(&output);
+    let result = engine().test(&archive, None, &no_cancel(), |_| {});
     assert!(
         matches!(&result, Err(Error::Damaged(text)) if text.contains("CRC Failed")),
         "{result:?}"
     );
 
-    let archive = open(&output);
     let request = ExtractRequest {
         archive: &archive,
         password: None,
@@ -417,15 +418,15 @@ fn damaged_encrypted_archives_with_the_right_password() {
         bytes[1000] ^= 0xff;
         fs::write(&output, bytes).unwrap();
 
+        let archive = open(&output);
         let right = password("right");
-        let result = engine().test(&output, right.as_ref(), &no_cancel(), |_| {});
+        let result = engine().test(&archive, right.as_ref(), &no_cancel(), |_| {});
         assert!(
             matches!(&result, Err(Error::WrongPasswordOrDamaged(text))
                 if text.contains("CRC Failed") && text.contains("in/a") && !text.contains("in/b")),
             "{result:?}"
         );
 
-        let archive = open(&output);
         let request = ExtractRequest {
             archive: &archive,
             password: right,
@@ -434,7 +435,8 @@ fn damaged_encrypted_archives_with_the_right_password() {
         };
         let mut decisions = answers(None);
         let result = engine().extract(&request, &mut decisions, &no_cancel(), |_| {});
-        assert!(matches!(result, Err(Error::Cancelled)) && decisions.password_in_doubt);
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert!(matches!(decisions.problem, Some(Error::WrongPasswordOrDamaged(_))));
         assert!(!temp.path("out").exists());
 
         decisions.keep_damaged = true;
@@ -443,6 +445,109 @@ fn damaged_encrypted_archives_with_the_right_password() {
         assert_eq!(fs::read(temp.path("out/in/b")).unwrap(), fs::read(temp.path("in/b")).unwrap());
         assert_eq!(fs::read_link(temp.path("out/in/link")).unwrap(), Path::new("a"));
     }
+}
+
+/// The places of the local and the central header of an item, as in the zip specification.
+fn zip_headers(bytes: &[u8], name: &str) -> (usize, usize) {
+    let find = |signature: &[u8], name_at: usize| {
+        (0..bytes.len())
+            .find(|at| {
+                bytes[*at..].starts_with(signature)
+                    && bytes[at + name_at..].starts_with(name.as_bytes())
+            })
+            .unwrap()
+    };
+    (find(b"PK\x03\x04", 30), find(b"PK\x01\x02", 46))
+}
+
+/// Creates `new.zip` with the files `a` and `b`.
+fn two_files(temp: &Temp, password: Option<Password>) -> PathBuf {
+    let sources = ["a", "b"].map(|name| temp.write(name, name.repeat(1000)));
+    let output = temp.path("new.zip");
+    create(&CreateRequest { password, ..request(sources.into(), output.clone()) });
+    output
+}
+
+#[test]
+fn a_password_that_fails_for_one_item_does_not_block_the_others() {
+    let salt = Temp::new();
+    let output = two_files(&salt, password("right"));
+    let mut bytes = fs::read(&output).unwrap();
+    let (local, _) = zip_headers(&bytes, "a");
+    let extra = usize::from(u16::from_le_bytes([bytes[local + 28], bytes[local + 29]]));
+    bytes[local + 30 + "a".len() + extra] ^= 0xff; // The contents start with the salt.
+    fs::write(&output, bytes).unwrap();
+
+    let two = Temp::new();
+    let output = two_files(&two, password("right"));
+    let program = engine().program;
+    let a = two.path("a");
+    assert!(tool!(program.to_str().unwrap(), "a", "-pother", "-mem=AES256", &output, &a));
+
+    for temp in [salt, two] {
+        let archive = open(&temp.path("new.zip"));
+        let test = |text| engine().test(&archive, password(text).as_ref(), &no_cancel(), |_| {});
+        let result = test("right");
+        assert!(
+            matches!(&result, Err(Error::WrongPasswordOrDamaged(text))
+                if text.contains("Wrong password : a") && !text.contains(": b")),
+            "{result:?}"
+        );
+        assert!(matches!(test("wrong"), Err(Error::WrongPassword)));
+
+        let mut decisions = answers(None);
+        decisions.keep_damaged = true;
+        let mut extract = |text, paths: &[&str], out: &str| {
+            let request = ExtractRequest {
+                archive: &archive,
+                password: password(text),
+                selection: Selection::Items {
+                    folder: String::new(),
+                    paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+                },
+                destination: temp.path(out),
+            };
+            engine().extract(&request, &mut decisions, &no_cancel(), |_| {})
+        };
+        for paths in [&["a", "b"][..], &["b"]] {
+            assert!(matches!(extract("wrong", paths, "out"), Err(Error::WrongPassword)));
+        }
+        assert!(matches!(extract("right", &["a"], "out"), Err(Error::WrongPassword)));
+        assert!(!temp.path("out").exists());
+        let summary = extract("right", &["a", "b"], "out").unwrap();
+        assert!(summary.damaged.contains("Wrong password : a"));
+        assert_eq!(fs::read(temp.path("out/b")).unwrap(), fs::read(temp.path("b")).unwrap());
+        assert!(matches!(decisions.problem, Some(Error::WrongPasswordOrDamaged(_))));
+    }
+}
+
+#[test]
+fn an_unsupported_method_is_not_damage() {
+    let temp = Temp::new();
+    let output = two_files(&temp, None);
+    let mut bytes = fs::read(&output).unwrap();
+    let (local, central) = zip_headers(&bytes, "a");
+    for at in [local + 8, central + 10] {
+        bytes[at..at + 2].copy_from_slice(&77u16.to_le_bytes()); // Not in the specification.
+    }
+    fs::write(&output, bytes).unwrap();
+    let archive = open(&output);
+    let error = engine().test(&archive, None, &no_cancel(), |_| {}).unwrap_err();
+    assert!(matches!(&error, Error::Incomplete(text) if text.contains("Unsupported Method : a")));
+    assert!(!sevenzz_frontend::ui::text::error(&error).contains("damaged"));
+
+    let request = ExtractRequest {
+        archive: &archive,
+        password: None,
+        selection: Selection::Everything,
+        destination: temp.path("out"),
+    };
+    let mut decisions = answers(None);
+    decisions.keep_damaged = true;
+    let summary = engine().extract(&request, &mut decisions, &no_cancel(), |_| {}).unwrap();
+    assert!(summary.damaged.contains("Unsupported Method : a"));
+    assert!(matches!(decisions.problem, Some(Error::Incomplete(_))));
+    assert_eq!(fs::read(temp.path("out/b")).unwrap(), fs::read(temp.path("b")).unwrap());
 }
 
 #[test]
@@ -549,7 +654,7 @@ fn cancel_leaves_nothing_behind() {
     let result = engine().extract(&extract, &mut answers(None), &cancel, |_| cancel.cancel());
     assert!(matches!(result, Err(Error::Cancelled)));
     let cancel = no_cancel();
-    let result = engine().test(&output, None, &cancel, |_| cancel.cancel());
+    let result = engine().test(&archive, None, &cancel, |_| cancel.cancel());
     assert!(matches!(result, Err(Error::Cancelled)));
     assert_eq!(names(&temp.0), ["a.7z", "in"]);
 }
@@ -858,7 +963,7 @@ fn wildcards_in_the_names_of_folders_and_archives() {
         let archive = open(&output);
         assert_eq!(archive.entries.len(), 1);
         assert_eq!(archive.entries[0].path, "file");
-        engine().test(&output, None, &no_cancel(), |_| {}).unwrap();
+        engine().test(&archive, None, &no_cancel(), |_| {}).unwrap();
         let out = temp.path("we*ird ?dir/o*t");
         extract(&archive, Selection::Everything, &out).unwrap();
         assert_eq!(names(&out), ["file"]);

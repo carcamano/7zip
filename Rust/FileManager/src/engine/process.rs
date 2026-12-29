@@ -13,8 +13,8 @@ use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::error::{classify, summarize};
-use super::{Error, Password, Result};
+use super::error::{classify, every_item_refused, summarize};
+use super::{Entry, Error, Password, Result};
 
 /// Lets another thread stop an operation.
 #[derive(Clone, Debug, Default)]
@@ -47,6 +47,22 @@ impl Outcome {
         match self.code {
             Some(0 | 1) => Ok(summarize(&self.stderr)),
             code => Err(classify(code, &self.stderr, self.password_given)),
+        }
+    }
+
+    /// Like [`Outcome::into_result`], for a command that read the contents of `entries`.
+    pub fn into_items_result<'a>(self, entries: impl Iterator<Item = &'a Entry>) -> Result<String> {
+        let stderr = self.stderr.clone();
+        match self.into_result() {
+            Err(Error::WrongPasswordOrDamaged(_))
+                if every_item_refused(
+                    &stderr,
+                    entries.filter(|entry| entry.encrypted && !entry.is_dir).count(),
+                ) =>
+            {
+                Err(Error::WrongPassword)
+            }
+            result => result,
         }
     }
 }
@@ -85,7 +101,8 @@ pub fn run_in(
 ) -> Result<Outcome> {
     /// 7zz looks at a signal only between blocks of data, so it gets a moment to end.
     const PATIENCE: Duration = Duration::from_secs(2);
-    const MAX_STDERR: usize = 1 << 20;
+    /// Enough for a line about each of several hundred thousand items.
+    const MAX_STDERR: usize = 1 << 26;
 
     cancel.check()?;
     let mut command = Command::new(program);

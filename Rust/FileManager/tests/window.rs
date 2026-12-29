@@ -379,7 +379,7 @@ fn damaged_encrypted_archive() {
     window.wait_for(text::PASSWORD_TITLE);
     window.enter("right");
     window.key(Key::Enter, Modifiers::NONE);
-    window.wait_for(text::DAMAGED_TEXT);
+    window.wait_for(text::KEEP_TEXT);
     assert!(window.has(text::PASSWORD_OR_DAMAGED));
     window.click(text::KEEP_FILES);
     window.wait_for(text::DONE_WITH_NOTES);

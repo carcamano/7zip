@@ -45,9 +45,9 @@ pub trait Decisions {
     /// These items exist in the destination, to which the paths are relative. `None` stops the
     /// extraction.
     fn conflicts(&mut self, paths: &[PathBuf]) -> Option<ConflictPolicy>;
-    /// Some items are damaged, or the password is wrong if `password_in_doubt`. Returns whether
-    /// to keep what could be extracted; if not, the extraction ends as cancelled.
-    fn keep_damaged(&mut self, detail: &str, password_in_doubt: bool) -> bool;
+    /// Some items could not be extracted correctly; `error` has [`Error::item_problems`].
+    /// Returns whether to keep the rest; if not, the extraction ends as cancelled.
+    fn keep_damaged(&mut self, error: Error) -> bool;
 }
 
 /// The result of a finished extraction.
@@ -57,7 +57,7 @@ pub struct ExtractSummary {
     pub merge: MergeReport,
     /// Links that point outside of the extracted items. They were not created.
     pub refused_links: Vec<String>,
-    /// What was damaged, if the user kept the rest. With a password, that can be wrong too.
+    /// What could not be extracted correctly, if the user kept the rest.
     pub damaged: String,
     pub warnings: String,
     /// The quarantine mark was copied from the archive.
@@ -125,21 +125,18 @@ impl Engine {
             quarantined: mark.is_some(),
             ..ExtractSummary::default()
         };
-        match outcome.into_result() {
+        let selected =
+            request.archive.entries.iter().filter(|entry| request.selection.contains(&entry.path));
+        match outcome.into_items_result(selected) {
             Ok(warnings) => summary.warnings = warnings,
             Err(error) => {
-                let (detail, password_in_doubt) = match &error {
-                    Error::Damaged(detail) => (detail, false),
-                    Error::WrongPasswordOrDamaged(detail) => (detail, true),
-                    _ => return Err(error),
-                };
-                if !has_files(&data) {
+                let Some(detail) = error.item_problems().filter(|_| has_files(&data)) else {
                     return Err(error);
-                }
-                if !decisions.keep_damaged(detail, password_in_doubt) {
+                };
+                summary.damaged = detail.to_owned();
+                if !decisions.keep_damaged(error) {
                     return Err(Error::Cancelled);
                 }
-                summary.damaged = detail.clone();
             }
         }
 
@@ -243,7 +240,7 @@ impl Engine {
             })?;
             match outcome.into_result() {
                 Ok(_) => Ok((bytes.len() == expected).then_some(bytes)),
-                Err(Error::Damaged(_) | Error::WrongPasswordOrDamaged(_)) => Ok(None),
+                Err(error) if error.item_problems().is_some() => Ok(None),
                 Err(error) => Err(error),
             }
         };

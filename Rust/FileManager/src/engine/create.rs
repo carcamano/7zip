@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use super::process::{self, CancelToken};
 use super::progress::{Progress, ProgressParser};
 use super::staging::{Staging, rename_new};
-use super::{Engine, Error, Password, Result, command};
+use super::{Archive, Engine, Error, Password, Result, command};
 
 /// The formats that this program creates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +95,8 @@ impl Engine {
         fs::create_dir(staging.data()).map_err(Error::io(staging.data()))?;
         let unfinished = staging.data().join("new").with_extension(request.format.extension());
         let args = command::create(request, &unfinished, &staging.list_file(0))?;
-        let warnings = self.run(&args, request.password.as_ref(), cancel, on_progress)?;
+        let warnings =
+            self.run(&args, request.password.as_ref(), cancel, on_progress)?.into_result()?;
         let output = &request.output;
         if request.replace {
             fs::rename(&unfinished, output).map_err(Error::io(output))?;
@@ -111,12 +112,13 @@ impl Engine {
     /// Reads the whole archive and compares the checksums. Returns warnings.
     pub fn test(
         &self,
-        archive: &Path,
+        archive: &Archive,
         password: Option<&Password>,
         cancel: &CancelToken,
         on_progress: impl FnMut(Progress),
     ) -> Result<String> {
-        self.run(&command::test(archive), password, cancel, on_progress)
+        self.run(&command::test(&archive.path), password, cancel, on_progress)?
+            .into_items_result(archive.entries.iter())
     }
 
     fn run(
@@ -125,13 +127,12 @@ impl Engine {
         password: Option<&Password>,
         cancel: &CancelToken,
         mut on_progress: impl FnMut(Progress),
-    ) -> Result<String> {
+    ) -> Result<process::Outcome> {
         let mut parser = ProgressParser::default();
         process::run(&self.program, args, password, cancel, |bytes| {
             if let Some(progress) = parser.feed(bytes) {
                 on_progress(progress);
             }
-        })?
-        .into_result()
+        })
     }
 }

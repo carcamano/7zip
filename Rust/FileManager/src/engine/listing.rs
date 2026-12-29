@@ -70,8 +70,8 @@ impl Engine {
         let stderr = summarize(&outcome.stderr);
         if let Err(error) = outcome.into_result() {
             // 7zz can list a part of a damaged archive. That part is useful.
-            if !matches!(error, Error::Damaged(_) | Error::Failed(_)) || archive.entries.is_empty()
-            {
+            let is_partial = error.item_problems().is_some() || matches!(error, Error::Failed(_));
+            if !is_partial || archive.entries.is_empty() {
                 return Err(error);
             }
         }
