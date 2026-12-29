@@ -122,11 +122,6 @@ impl Tree {
     pub fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id as usize]
     }
-
-    /// Finds a folder again after the archive was read a second time.
-    pub fn find_folder(&self, path: &str) -> Option<NodeId> {
-        self.nodes.iter().position(|node| node.is_dir && node.path == path).map(|id| id as NodeId)
-    }
 }
 
 #[cfg(test)]
@@ -152,7 +147,7 @@ mod tests {
     fn folders_without_their_own_entry() {
         let tree = tree(&[("a/b/c.txt", false, 5), ("a/d.txt", false, 7), ("e", false, 1)]);
         assert_eq!(names(&tree, ROOT), ["a", "e"]);
-        let a = tree.find_folder("a").unwrap();
+        let a = tree.node(ROOT).children[0];
         assert_eq!(names(&tree, a), ["b", "d.txt"]);
         assert_eq!((tree.node(a).size, tree.node(ROOT).size), (12, 13));
         assert_eq!(tree.node(a).entry, None);
@@ -162,7 +157,7 @@ mod tests {
     fn a_folder_listed_after_its_contents() {
         let tree = tree(&[("a/b", false, 5), ("a", true, 0), ("a/", true, 0)]);
         assert_eq!(names(&tree, ROOT), ["a"]);
-        assert_eq!(tree.node(tree.find_folder("a").unwrap()).entry, Some(1));
+        assert_eq!(tree.node(tree.node(ROOT).children[0]).entry, Some(1));
     }
 
     #[test]
@@ -174,7 +169,8 @@ mod tests {
             ("dup", false, 2),
         ]);
         assert_eq!(names(&tree, ROOT), ["abs", "..", "dup", "dup"]);
-        let abs = tree.find_folder("/abs").unwrap();
+        let abs = tree.node(ROOT).children[0];
+        assert_eq!(tree.node(abs).path, "/abs");
         assert_eq!(tree.node(tree.node(abs).children[0]).path, "/abs//x");
     }
 }
