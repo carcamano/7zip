@@ -77,3 +77,31 @@ pub fn apply(ctx: &egui::Context) {
         ctx.set_visuals_of(theme, visuals);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A character that the font does not have is shown as a striped box.
+    #[test]
+    fn the_font_has_every_symbol_of_the_window() {
+        let sources = [
+            include_str!("app.rs"),
+            include_str!("browser.rs"),
+            include_str!("dialogs.rs"),
+            include_str!("menu.rs"),
+            include_str!("text.rs"),
+        ];
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let font = FontId::proportional(13.0);
+        let missing: String = sources
+            .iter()
+            .flat_map(|source| source.split("#[cfg(test)]").next())
+            .flat_map(str::chars)
+            .filter(|c| !c.is_ascii() && !ctx.fonts_mut(|fonts| fonts.has_glyph(&font, *c)))
+            .collect();
+        assert_eq!(missing, "");
+    }
+}

@@ -311,8 +311,8 @@ impl Browser {
             let (current, ascending) = self.sort;
             let mark = match (current == column, ascending) {
                 (false, _) => "",
-                (true, true) => " ⌃",
-                (true, false) => " ⌄",
+                (true, true) => " ↑",
+                (true, false) => " ↓",
             };
             let align = if column == Column::Name { Align::Min } else { Align::Max };
             let layout = Layout::left_to_right(Align::Center).with_main_align(align);
