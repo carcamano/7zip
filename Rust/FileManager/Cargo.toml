@@ -1,0 +1,20 @@
+[package]
+name = "sevenzz-frontend"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Unofficial macOS window for an installed 7zz program"
+license = "LGPL-2.1-or-later"
+publish = false
+
+[lib]
+name = "sevenzz_frontend"
+path = "src/lib.rs"
+
+[dependencies]
+# mkdtemp, renamex_np, extended attributes, signals.
+libc = "0.2"
+
+[profile.release]
+lto = "thin"
+strip = true

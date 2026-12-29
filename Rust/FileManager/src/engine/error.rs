@@ -1,0 +1,145 @@
+// engine/error.rs
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+use std::path::PathBuf;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Why an operation did not succeed. The window turns these into text for the user.
+#[derive(Debug)]
+pub enum Error {
+    /// The file at this path is not a working 7-Zip program.
+    NotSevenZip(PathBuf),
+    /// `7zz` could not be started.
+    Start(std::io::Error),
+    Cancelled,
+    PasswordRequired,
+    WrongPassword,
+    /// The text cannot be used as a password.
+    InvalidPassword,
+    /// `7zz` accepts only ASCII passwords of up to 99 characters for a new zip archive.
+    InvalidZipPassword,
+    /// The file is not an archive that `7zz` can read.
+    NotArchive(String),
+    /// The archive was read, but some data is damaged or unsupported.
+    Damaged(String),
+    /// These selected items could not be extracted on their own.
+    SelectionNotFound(Vec<String>),
+    /// Two items to add have the same name.
+    DuplicateName(String),
+    /// The new archive would be created inside a folder that it contains.
+    OutputInsideSource(PathBuf),
+    /// The new archive exists and replacing it was not confirmed.
+    OutputExists(PathBuf),
+    /// Any other failure that `7zz` reported.
+    Failed(String),
+    /// A file system operation of this program failed.
+    Io(PathBuf, std::io::Error),
+}
+
+impl Error {
+    pub fn io(path: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> Self {
+        let path = path.into();
+        move |error| Self::Io(path, error)
+    }
+}
+
+/// Works out what went wrong from the exit code and the error stream.
+///
+/// `7zz` exit codes: 0 no error, 1 warning, 2 error, 7 bad command line, 8 out of memory,
+/// 255 stopped by the user or no answer to a question.
+pub fn classify(code: Option<i32>, stderr: &str, password_given: bool) -> Error {
+    // The messages come first in a line and a file name can only follow, so a file that is
+    // called "Wrong password" is not mistaken for this error.
+    const WRONG_PASSWORD: [&str; 5] = [
+        "ERROR: Wrong password",
+        "ERROR: CRC Failed in encrypted file. Wrong password?",
+        "ERROR: Data Error in encrypted file. Wrong password?",
+        "Cannot open encrypted archive. Wrong password?",
+        "Headers Error in encrypted archive. Wrong password?",
+    ];
+    let has = |prefix: &str| stderr.lines().any(|line| line.starts_with(prefix));
+
+    if code == Some(255) && !password_given {
+        return Error::PasswordRequired;
+    }
+    if WRONG_PASSWORD.iter().any(|message| has(message))
+        // The list command puts the archive name before the message.
+        || stderr.lines().any(|line| {
+            line.starts_with("ERROR: ")
+                && line.ends_with(" : Cannot open encrypted archive. Wrong password?")
+        })
+    {
+        return if password_given { Error::WrongPassword } else { Error::PasswordRequired };
+    }
+    let detail = summarize(stderr);
+    if has("Cannot open the file as archive")
+        || has("Open ERROR: Cannot open the file as [")
+        || stderr.lines().any(|line| {
+            line.starts_with("ERROR: ") && line.ends_with(" : Cannot open the file as archive")
+        })
+    {
+        return Error::NotArchive(detail);
+    }
+    if code == Some(2) && has("ERROR: ") && !has("System ERROR:") {
+        return Error::Damaged(detail);
+    }
+    if detail.is_empty() {
+        let code = code.map_or("a signal".to_owned(), |code| format!("code {code}"));
+        return Error::Failed(format!("7zz stopped with {code}."));
+    }
+    Error::Failed(detail)
+}
+
+/// Keeps the first lines of a message; one damaged archive can produce thousands.
+pub fn summarize(text: &str) -> String {
+    const MAX_LINES: usize = 12;
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let mut summary: Vec<&str> = lines.by_ref().take(MAX_LINES).collect();
+    let more = lines.count();
+    let note = format!("… and {more} more lines");
+    if more > 0 {
+        summary.push(&note);
+    }
+    summary.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_errors() {
+        assert!(matches!(classify(Some(255), "Break signaled", false), Error::PasswordRequired));
+        let wrong = "ERROR: Wrong password : a.txt";
+        assert!(matches!(classify(Some(2), wrong, true), Error::WrongPassword));
+        assert!(matches!(classify(Some(2), wrong, false), Error::PasswordRequired));
+        let list = "ERROR: /tmp/a.7z : Cannot open encrypted archive. Wrong password?";
+        assert!(matches!(classify(Some(2), list, true), Error::WrongPassword));
+        let test = "ERROR: /tmp/a.7z\nCannot open encrypted archive. Wrong password?";
+        assert!(matches!(classify(Some(2), test, true), Error::WrongPassword));
+    }
+
+    #[test]
+    fn a_file_name_does_not_look_like_a_password_error() {
+        let text = "ERROR: CRC Failed : Wrong password";
+        assert!(matches!(classify(Some(2), text, true), Error::Damaged(_)));
+    }
+
+    #[test]
+    fn other_errors() {
+        let text = "ERROR: /tmp/a : Cannot open the file as archive";
+        assert!(matches!(classify(Some(2), text, false), Error::NotArchive(_)));
+        let text = "ERROR: a.7z : a.7z\nOpen ERROR: Cannot open the file as [7z] archive";
+        assert!(matches!(classify(Some(2), text, false), Error::NotArchive(_)));
+        assert!(matches!(classify(Some(8), "", false), Error::Failed(text) if text.contains('8')));
+        assert!(matches!(classify(None, "", true), Error::Failed(_)));
+    }
+
+    #[test]
+    fn long_messages_are_cut() {
+        let text = "ERROR: CRC Failed : a\n".repeat(100);
+        assert_eq!(summarize(&text).lines().count(), 13);
+        assert!(summarize(&text).ends_with("and 88 more lines"));
+    }
+}
