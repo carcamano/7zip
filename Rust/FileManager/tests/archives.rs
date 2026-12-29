@@ -64,6 +64,7 @@ struct Answers {
     policy: Option<ConflictPolicy>,
     keep_damaged: bool,
     asked: Vec<PathBuf>,
+    password_in_doubt: bool,
 }
 
 impl Decisions for Answers {
@@ -72,13 +73,14 @@ impl Decisions for Answers {
         self.policy
     }
 
-    fn keep_damaged(&mut self, _detail: &str) -> bool {
+    fn keep_damaged(&mut self, _detail: &str, password_in_doubt: bool) -> bool {
+        self.password_in_doubt = password_in_doubt;
         self.keep_damaged
     }
 }
 
 fn answers(policy: Option<ConflictPolicy>) -> Answers {
-    Answers { policy, keep_damaged: false, asked: Vec::new() }
+    Answers { policy, keep_damaged: false, asked: Vec::new(), password_in_doubt: false }
 }
 
 fn engine() -> Engine {
@@ -316,7 +318,13 @@ fn passwords() {
         let test =
             |password: Option<&Password>| engine.test(&output, password, &no_cancel(), |_| {});
         assert_eq!(test(secret_password.as_ref()).unwrap(), "");
-        assert!(matches!(test(wrong.as_ref()), Err(Error::WrongPassword)));
+        // Without hidden names, 7z has nothing to check a password with except the data.
+        let is_refusal = |error: &Error| match error {
+            Error::WrongPassword => hide_names || extension == "zip",
+            Error::WrongPasswordOrDamaged(_) => !hide_names && extension == "7z",
+            _ => false,
+        };
+        assert!(is_refusal(&test(wrong.as_ref()).unwrap_err()));
         assert!(matches!(test(None), Err(Error::PasswordRequired)));
 
         let extract = |password: Option<Password>| {
@@ -329,7 +337,9 @@ fn passwords() {
             engine.extract(&request, &mut answers(None), &no_cancel(), |_| {})
         };
         assert!(matches!(extract(None), Err(Error::PasswordRequired)));
-        assert!(matches!(extract(wrong), Err(Error::WrongPassword)));
+        let error = extract(wrong).unwrap_err();
+        // A few random bytes can look like data. Then the question was answered with no.
+        assert!(is_refusal(&error) || (extension == "7z" && matches!(error, Error::Cancelled)));
         assert!(!temp.path("out").exists());
         extract(secret_password).unwrap();
         // Reading through the link also proves that its target was decrypted.
@@ -387,6 +397,107 @@ fn damaged_archives() {
     let text = temp.write("not an archive.7z", "plain text");
     assert!(matches!(engine().open(&text, None, &no_cancel()), Err(Error::NotArchive(_))));
     assert!(matches!(engine().open(&temp.path("none"), None, &no_cancel()), Err(Error::Io(..))));
+}
+
+#[test]
+fn damaged_encrypted_archives_with_the_right_password() {
+    for extension in ["7z", "zip"] {
+        let temp = Temp::new();
+        temp.write("in/a", "first".repeat(1000));
+        temp.write("in/b", "second".repeat(1000));
+        symlink("a", temp.path("in/link")).unwrap();
+        let output = temp.path(&format!("a.{extension}"));
+        create(&CreateRequest {
+            level: 0,
+            password: password("right"),
+            ..request(vec![temp.path("in")], output.clone())
+        });
+        // Without compression the first file fills the start of the archive.
+        let mut bytes = fs::read(&output).unwrap();
+        bytes[1000] ^= 0xff;
+        fs::write(&output, bytes).unwrap();
+
+        let right = password("right");
+        let result = engine().test(&output, right.as_ref(), &no_cancel(), |_| {});
+        assert!(
+            matches!(&result, Err(Error::WrongPasswordOrDamaged(text))
+                if text.contains("CRC Failed") && text.contains("in/a") && !text.contains("in/b")),
+            "{result:?}"
+        );
+
+        let archive = open(&output);
+        let request = ExtractRequest {
+            archive: &archive,
+            password: right,
+            selection: Selection::Everything,
+            destination: temp.path("out"),
+        };
+        let mut decisions = answers(None);
+        let result = engine().extract(&request, &mut decisions, &no_cancel(), |_| {});
+        assert!(matches!(result, Err(Error::Cancelled)) && decisions.password_in_doubt);
+        assert!(!temp.path("out").exists());
+
+        decisions.keep_damaged = true;
+        let summary = engine().extract(&request, &mut decisions, &no_cancel(), |_| {}).unwrap();
+        assert!(summary.damaged.contains("CRC Failed"));
+        assert_eq!(fs::read(temp.path("out/in/b")).unwrap(), fs::read(temp.path("in/b")).unwrap());
+        assert_eq!(fs::read_link(temp.path("out/in/link")).unwrap(), Path::new("a"));
+    }
+}
+
+#[test]
+fn a_damaged_encrypted_link_does_not_stop_the_extraction() {
+    let temp = Temp::new();
+    temp.write("in/file", "good");
+    let target = "x".repeat(1000);
+    symlink(&target, temp.path("in/a-link")).unwrap();
+    let output = temp.path("a.zip");
+    create(&CreateRequest {
+        level: 0,
+        password: password("right"),
+        ..request(vec![temp.path("in/a-link"), temp.path("in/file")], output.clone())
+    });
+    let mut bytes = fs::read(&output).unwrap();
+    bytes[500] ^= 0xff;
+    fs::write(&output, bytes).unwrap();
+    let archive = open(&output);
+    let request = ExtractRequest {
+        archive: &archive,
+        password: password("right"),
+        selection: Selection::Everything,
+        destination: temp.path("out"),
+    };
+    let mut decisions = answers(None);
+    decisions.keep_damaged = true;
+    let summary = engine().extract(&request, &mut decisions, &no_cancel(), |_| {}).unwrap();
+    assert_eq!(summary.refused_links, ["a-link"]);
+    assert_eq!(names(&temp.path("out")), ["file"]);
+}
+
+#[test]
+fn a_destination_that_is_a_file_or_a_bundle_is_refused_before_the_start() {
+    let temp = Temp::new();
+    let source = temp.write("in/file", "x");
+    let output = temp.path("archive");
+    create(&request(vec![source], temp.path("a.zip")));
+    fs::rename(temp.path("a.zip"), &output).unwrap();
+    temp.write("Test.app/Contents/old", "old");
+    symlink(temp.path("Test.app"), temp.path("alias")).unwrap();
+    let (engine, log) = recording_engine(&temp);
+    let archive = open(&output);
+    for name in ["archive", "archive/new", "Test.app", "Test.app/Contents/new", "alias"] {
+        let request = ExtractRequest {
+            archive: &archive,
+            password: None,
+            selection: Selection::Everything,
+            destination: temp.path(name),
+        };
+        let result = engine.extract(&request, &mut answers(None), &no_cancel(), |_| {});
+        assert!(matches!(result, Err(Error::NotOrdinaryFolder(_))), "{name}: {result:?}");
+    }
+    assert!(!log.exists());
+    assert_eq!(names(&temp.path("Test.app")), ["Contents"]);
+    assert_eq!(names(&temp.path("Test.app/Contents")), ["old"]);
 }
 
 #[test]
@@ -676,18 +787,31 @@ fn archives_in_several_parts() {
     let output = temp.path("a.7z");
     assert!(tool!(program.to_str().unwrap(), "a", "-mx0", "-v10k", &output, &source));
     assert!(temp.path("a.7z.002").exists());
-    // Any part opens the set.
-    for part in ["a.7z.001", "a.7z.002"] {
-        let archive = open(&temp.path(part));
-        assert_eq!(archive.format, "7z");
-        assert_eq!(archive.entries.len(), 1);
-        let out = temp.path(&format!("out {part}"));
-        extract(&archive, Selection::Everything, &out).unwrap();
-        assert_eq!(fs::read_to_string(out.join("text")).unwrap(), text);
-    }
+    let archive = open(&temp.path("a.7z.001"));
+    assert_eq!(archive.format, "7z");
+    assert_eq!(archive.entries.len(), 1);
+    let out = temp.path("out");
+    extract(&archive, Selection::Everything, &out).unwrap();
+    assert_eq!(fs::read_to_string(out.join("text")).unwrap(), text);
+    let result = engine().open(&temp.path("a.7z.002"), None, &no_cancel());
+    assert!(matches!(result, Err(Error::NotArchive(_))));
     fs::remove_file(temp.path("a.7z.002")).unwrap();
     let result = engine().open(&temp.path("a.7z.001"), None, &no_cancel());
     assert!(result.is_err() || !result.unwrap().problems.is_empty());
+}
+
+#[test]
+fn a_number_as_the_extension_opens_that_file() {
+    let temp = Temp::new();
+    for (name, archive) in [("wanted", "report.2024"), ("other", "report.0001")] {
+        let source = temp.write(name, name);
+        create(&request(vec![source], temp.path("new.zip")));
+        fs::rename(temp.path("new.zip"), temp.path(archive)).unwrap();
+    }
+    let archive = open(&temp.path("report.2024"));
+    assert_eq!(archive.path, temp.path("report.2024"));
+    assert_eq!(archive.entries.len(), 1);
+    assert_eq!(archive.entries[0].path, "wanted");
 }
 
 #[test]

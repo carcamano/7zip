@@ -45,9 +45,9 @@ pub trait Decisions {
     /// These items exist in the destination, to which the paths are relative. `None` stops the
     /// extraction.
     fn conflicts(&mut self, paths: &[PathBuf]) -> Option<ConflictPolicy>;
-    /// Some items are damaged. Returns whether to keep what could be extracted; if not, the
-    /// extraction ends as cancelled.
-    fn keep_damaged(&mut self, detail: &str) -> bool;
+    /// Some items are damaged, or the password is wrong if `password_in_doubt`. Returns whether
+    /// to keep what could be extracted; if not, the extraction ends as cancelled.
+    fn keep_damaged(&mut self, detail: &str, password_in_doubt: bool) -> bool;
 }
 
 /// The result of a finished extraction.
@@ -57,7 +57,7 @@ pub struct ExtractSummary {
     pub merge: MergeReport,
     /// Links that point outside of the extracted items. They were not created.
     pub refused_links: Vec<String>,
-    /// What was damaged, if the user kept the rest.
+    /// What was damaged, if the user kept the rest. With a password, that can be wrong too.
     pub damaged: String,
     pub warnings: String,
     /// The quarantine mark was copied from the archive.
@@ -98,6 +98,7 @@ impl Engine {
         cancel: &CancelToken,
         mut on_progress: impl FnMut(Progress),
     ) -> Result<ExtractSummary> {
+        merge::check_destination(&request.destination)?;
         let archive = &request.archive.path;
         let password = request.password.as_ref();
         let mark = quarantine::read(archive).map_err(Error::io(archive))?;
@@ -126,17 +127,20 @@ impl Engine {
         };
         match outcome.into_result() {
             Ok(warnings) => summary.warnings = warnings,
-            Err(Error::Damaged(detail)) => {
-                let has_items = fs::read_dir(&data).is_ok_and(|mut items| items.next().is_some());
-                if !has_items {
-                    return Err(Error::Damaged(detail));
+            Err(error) => {
+                let (detail, password_in_doubt) = match &error {
+                    Error::Damaged(detail) => (detail, false),
+                    Error::WrongPasswordOrDamaged(detail) => (detail, true),
+                    _ => return Err(error),
+                };
+                if !has_files(&data) {
+                    return Err(error);
                 }
-                if !decisions.keep_damaged(&detail) {
+                if !decisions.keep_damaged(detail, password_in_doubt) {
                     return Err(Error::Cancelled);
                 }
-                summary.damaged = detail;
+                summary.damaged = detail.clone();
             }
-            Err(error) => return Err(error),
         }
 
         // 7zz does not create the directory if there was nothing to write.
@@ -239,7 +243,7 @@ impl Engine {
             })?;
             match outcome.into_result() {
                 Ok(_) => Ok((bytes.len() == expected).then_some(bytes)),
-                Err(Error::Damaged(_)) => Ok(None),
+                Err(Error::Damaged(_) | Error::WrongPasswordOrDamaged(_)) => Ok(None),
                 Err(error) => Err(error),
             }
         };
@@ -260,6 +264,15 @@ impl Engine {
         }
         Ok(targets)
     }
+}
+
+/// Whether `dir` has anything other than empty folders.
+fn has_files(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|items| {
+        items.flatten().any(|item| {
+            !item.file_type().is_ok_and(|kind| kind.is_dir()) || has_files(&item.path())
+        })
+    })
 }
 
 /// Copies the quarantine mark, and checks that `7zz` really created no links.

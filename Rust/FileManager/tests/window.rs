@@ -4,14 +4,15 @@
 //! Uses the window without a screen. The tests find buttons and rows in the accessibility
 //! tree, as a screen reader does, and click on them. They need an installed `7zz`.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, accesskit, pos2,
-    vec2,
+    self, Context, Event, FontId, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape,
+    accesskit, pos2, vec2,
 };
 use sevenzz_frontend::ui::{App, text};
 
@@ -34,6 +35,8 @@ struct Window {
     time: f64,
     /// The label or value, the place, and whether a click has an effect.
     elements: Vec<(String, Rect, bool)>,
+    /// Every character that was painted, except ASCII.
+    symbols: BTreeSet<char>,
     folder: PathBuf,
 }
 
@@ -50,8 +53,9 @@ impl Window {
         fs::create_dir(&folder).unwrap();
         let ctx = Context::default();
         ctx.enable_accesskit();
-        let app = App::new(&ctx, None, Vec::new());
-        let mut window = Self { ctx, app, time: 0.0, elements: Vec::new(), folder };
+        let app = App::new(&ctx, None);
+        let symbols = BTreeSet::new();
+        let mut window = Self { ctx, app, time: 0.0, elements: Vec::new(), symbols, folder };
         window.wait_for(text::EMPTY_TITLE);
         window
     }
@@ -85,6 +89,9 @@ impl Window {
         app.update(&ctx);
         let mut output = ctx.run_ui(input, |ui| app.show(ui));
         output.textures_delta.clear(); // Nothing is painted here.
+        for shape in &output.shapes {
+            collect_symbols(&shape.shape, &mut self.symbols);
+        }
         if let Some(update) = output.platform_output.accesskit_update {
             self.elements = update.nodes.iter().filter_map(|(_, node)| describe(node)).collect();
         }
@@ -142,6 +149,16 @@ impl Window {
 
     fn drop_files(&mut self, files: &[PathBuf]) {
         self.frame(Vec::new(), files);
+    }
+}
+
+fn collect_symbols(shape: &Shape, symbols: &mut BTreeSet<char>) {
+    match shape {
+        Shape::Text(text) => {
+            symbols.extend(text.galley.text().chars().filter(|c| !c.is_ascii()));
+        }
+        Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect_symbols(shape, symbols)),
+        _ => {}
     }
 }
 
@@ -309,4 +326,129 @@ fn errors_and_cancel() {
         .collect();
     names.sort();
     assert_eq!(names, ["broken.zip", "noise.bin"]);
+}
+
+/// Changes one byte near the start, where the contents of the first file are.
+fn damage(path: &Path) {
+    let mut bytes = fs::read(path).unwrap();
+    bytes[1000] ^= 0xff;
+    fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn damaged_encrypted_archive() {
+    let mut window = Window::new("damaged");
+    // Contents without a pattern, so that each file keeps its size in the archive.
+    let mut state = 1u32;
+    let mut noise = || -> String {
+        (0..5000)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                char::from(b' ' + (state >> 16) as u8 % 90)
+            })
+            .collect()
+    };
+    let (a, b) = (noise(), noise());
+    let files = [window.write("in/a.txt", &a), window.write("in/b.txt", &b)];
+    window.drop_files(&files);
+    window.wait_for(text::CREATE_TITLE);
+    window.click("zip");
+    window.click(text::PASSWORD);
+    window.enter("right");
+    window.click(text::PASSWORD_REPEAT);
+    window.enter("right");
+    window.click(text::CREATE);
+    window.wait_for("Created “in.zip”");
+    let archive = window.folder.join("in/in.zip");
+    damage(&archive);
+    window.drop_files(&[archive]);
+    window.wait_for("a.txt, ");
+
+    // The test reports the damage and does not only ask for the password again.
+    window.click(text::TEST);
+    window.wait_for(text::PASSWORD_TITLE);
+    window.enter("right");
+    window.key(Key::Enter, Modifiers::NONE);
+    window.wait_for(text::PASSWORD_OR_DAMAGED);
+    assert!(window.has(text::FAILED_TITLE) && window.has("in encrypted file"));
+    window.click(text::OK);
+
+    window.click(text::EXTRACT_ALL);
+    window.wait_for(text::EXTRACT_TO);
+    window.click(text::EXTRACT);
+    window.wait_for(text::PASSWORD_TITLE);
+    window.enter("right");
+    window.key(Key::Enter, Modifiers::NONE);
+    window.wait_for(text::DAMAGED_TEXT);
+    assert!(window.has(text::PASSWORD_OR_DAMAGED));
+    window.click(text::KEEP_FILES);
+    window.wait_for(text::DONE_WITH_NOTES);
+    assert_eq!(window.read("in/in/b.txt"), b);
+}
+
+#[test]
+fn the_suggested_folder_is_new_and_ordinary() {
+    let mut window = Window::new("folder");
+    let file = window.write("in/file", "x");
+    window.drop_files(&[file]);
+    window.wait_for(text::CREATE_TITLE);
+    window.click("zip");
+    window.click(text::CREATE);
+    window.wait_for("Created “file.zip”");
+    let archive = window.folder.join("in/Name.app.zip");
+    fs::rename(window.folder.join("in/file.zip"), &archive).unwrap();
+    window.write("in/Name.app/Contents/old", "old");
+    window.drop_files(&[archive]);
+    window.wait_for("file, 1 B");
+    window.click(text::EXTRACT_ALL);
+    window.wait_for(text::EXTRACT_TO);
+    window.click(text::EXTRACT);
+    window.wait_for("Extracted to ");
+    assert_eq!(window.read("in/Name/file"), "x");
+    assert!(!window.folder.join("in/Name.app/file").exists());
+}
+
+/// A character that the font does not have is shown as a striped box.
+#[test]
+fn the_font_has_every_symbol_on_the_screen() {
+    let mut window = Window::new("symbols");
+    let folder = window.write("in/folder/file", "x").parent().unwrap().to_owned();
+    window.drop_files(&[folder]);
+    window.wait_for(text::CREATE_TITLE);
+    window.click(text::PASSWORD);
+    window.enter("secret");
+    window.click(text::PASSWORD_REPEAT);
+    window.enter("secret");
+    window.click(text::CREATE);
+    window.wait_for("Created “folder.7z”");
+    window.drop_files(&[window.folder.join("in/folder.7z")]);
+    window.wait_for("folder, 1 B");
+    window.click("Name ↑");
+    window.wait_for("Name ↓");
+    window.click_with("folder", 2, Modifiers::NONE);
+    window.wait_for("file, 1 B");
+
+    // The symbols of the buttons, the path, the sort mark, the password and the texts.
+    for symbol in "…×•“”↑↓›".chars() {
+        assert!(window.symbols.contains(&symbol), "{symbol} was not shown: {:?}", window.symbols);
+    }
+    let texts = [
+        text::MISSING_TITLE,
+        text::MISSING_TEXT,
+        text::LOOK_AGAIN,
+        text::CHOOSE_PROGRAM,
+        text::CANCELLING,
+        text::INVALID_NAME,
+        text::CONFLICT_HINT,
+        &text::percent(Some(1), Some(1)),
+        &text::more(1),
+    ];
+    window.symbols.extend(texts.iter().flat_map(|text| text.chars()));
+    let font = FontId::proportional(13.0);
+    let missing: String = window
+        .symbols
+        .iter()
+        .filter(|c| !window.ctx.fonts_mut(|fonts| fonts.has_glyph(&font, **c)))
+        .collect();
+    assert_eq!(missing, "");
 }

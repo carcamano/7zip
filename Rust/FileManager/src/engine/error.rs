@@ -15,6 +15,8 @@ pub enum Error {
     Cancelled,
     PasswordRequired,
     WrongPassword,
+    /// Encrypted data could not be read. `7zz` cannot tell a wrong password from damaged data.
+    WrongPasswordOrDamaged(String),
     /// The text cannot be used as a password.
     InvalidPassword,
     /// `7zz` accepts only ASCII passwords of up to 99 characters for a new zip archive.
@@ -29,10 +31,18 @@ pub enum Error {
     DuplicateName(String),
     /// The new archive would be created inside a folder that it contains.
     OutputInsideSource(PathBuf),
+    /// The destination is a file, or it is an app or another bundle or a folder inside one.
+    NotOrdinaryFolder(PathBuf),
     /// The new archive exists and replacing it was not confirmed.
     OutputExists(PathBuf),
     /// Any other failure that `7zz` reported.
     Failed(String),
+    /// Replacing `item` failed and it could not be put back, so it was kept at `kept`.
+    NotRestored {
+        item: PathBuf,
+        kept: PathBuf,
+        error: std::io::Error,
+    },
     /// A file system operation of this program failed.
     Io(PathBuf, std::io::Error),
 }
@@ -51,12 +61,14 @@ impl Error {
 pub fn classify(code: Option<i32>, stderr: &str, password_given: bool) -> Error {
     // The messages come first in a line and a file name can only follow, so a file that is
     // called "Wrong password" is not mistaken for this error.
-    const WRONG_PASSWORD: [&str; 5] = [
+    const WRONG_PASSWORD: [&str; 3] = [
         "ERROR: Wrong password",
-        "ERROR: CRC Failed in encrypted file. Wrong password?",
-        "ERROR: Data Error in encrypted file. Wrong password?",
         "Cannot open encrypted archive. Wrong password?",
         "Headers Error in encrypted archive. Wrong password?",
+    ];
+    const WRONG_PASSWORD_OR_DAMAGED: [&str; 2] = [
+        "ERROR: CRC Failed in encrypted file. Wrong password?",
+        "ERROR: Data Error in encrypted file. Wrong password?",
     ];
     let has = |prefix: &str| stderr.lines().any(|line| line.starts_with(prefix));
 
@@ -73,6 +85,13 @@ pub fn classify(code: Option<i32>, stderr: &str, password_given: bool) -> Error 
         return if password_given { Error::WrongPassword } else { Error::PasswordRequired };
     }
     let detail = summarize(stderr);
+    if WRONG_PASSWORD_OR_DAMAGED.iter().any(|message| has(message)) {
+        return if password_given {
+            Error::WrongPasswordOrDamaged(detail)
+        } else {
+            Error::PasswordRequired
+        };
+    }
     if has("Cannot open the file as archive")
         || has("Open ERROR: Cannot open the file as [")
         || stderr.lines().any(|line| {
@@ -118,6 +137,16 @@ mod tests {
         assert!(matches!(classify(Some(2), list, true), Error::WrongPassword));
         let test = "ERROR: /tmp/a.7z\nCannot open encrypted archive. Wrong password?";
         assert!(matches!(classify(Some(2), test, true), Error::WrongPassword));
+    }
+
+    #[test]
+    fn damaged_or_wrong_password() {
+        for problem in ["CRC Failed", "Data Error"] {
+            let text = format!("ERROR: {problem} in encrypted file. Wrong password? : a.txt");
+            let error = classify(Some(2), &text, true);
+            assert!(matches!(error, Error::WrongPasswordOrDamaged(detail) if detail == text));
+            assert!(matches!(classify(Some(2), &text, false), Error::PasswordRequired));
+        }
     }
 
     #[test]

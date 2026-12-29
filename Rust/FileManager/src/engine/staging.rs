@@ -4,9 +4,10 @@
 //! A private directory for unfinished work.
 //!
 //! It is on the same volume as the final place, so finished items are moved with a rename.
-//! It is removed when the operation ends for any reason, which is why a cancelled operation
-//! leaves nothing behind.
+//! It is removed when the operation ends, which is why a cancelled operation leaves nothing
+//! behind. The only exception is a replaced item that could not be put back.
 
+use std::cell::Cell;
 use std::ffi::{CString, OsString};
 use std::fs::{self, Permissions};
 use std::io;
@@ -21,6 +22,7 @@ const TEMPLATE: &str = ".7zz-frontend-XXXXXX";
 
 pub struct Staging {
     dir: PathBuf,
+    keep: Cell<bool>,
 }
 
 impl Staging {
@@ -41,7 +43,7 @@ impl Staging {
         if result.is_null() {
             return Err(Error::Io(existing, io::Error::last_os_error()));
         }
-        Ok(Self { dir: OsString::from_vec(path).into() })
+        Ok(Self { dir: OsString::from_vec(path).into(), keep: Cell::new(false) })
     }
 
     pub fn dir(&self) -> &Path {
@@ -61,10 +63,18 @@ impl Staging {
     pub fn replaced(&self, number: usize) -> PathBuf {
         self.dir.join(format!("replaced-{number}"))
     }
+
+    /// Leaves the directory in place, because it has the only copy of an item of the user.
+    pub fn keep(&self) {
+        self.keep.set(true);
+    }
 }
 
 impl Drop for Staging {
     fn drop(&mut self) {
+        if self.keep.get() {
+            return;
+        }
         if fs::remove_dir_all(&self.dir).is_err() {
             // Folders without write permission cannot be emptied.
             let _ = make_folders_writable(&self.dir);

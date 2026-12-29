@@ -9,7 +9,7 @@ use eframe::egui::{self, Key, Modal, RichText, ScrollArea, TextEdit, Ui};
 
 use super::job::{Answer, Job, Question};
 use super::text;
-use crate::engine::{ConflictPolicy, CreateRequest, Error, Format, LEVELS, Password};
+use crate::engine::{ConflictPolicy, CreateRequest, Error, Format, LEVELS, Password, is_bundle};
 
 const WIDTH: f32 = 420.0;
 
@@ -99,7 +99,9 @@ pub fn progress(ctx: &egui::Context, job: &mut Job) {
     if let Some(question) = &job.question {
         let answer = match question {
             Question::Conflicts(paths) => conflicts(ctx, paths),
-            Question::KeepDamaged(text) => keep_damaged(ctx, text),
+            Question::KeepDamaged { detail, password_in_doubt } => {
+                keep_damaged(ctx, detail, *password_in_doubt)
+            }
         };
         if let Some(answer) = answer {
             job.answer(answer);
@@ -160,9 +162,10 @@ fn conflicts(ctx: &egui::Context, paths: &[PathBuf]) -> Option<Answer> {
     Some(Answer::Conflicts(policy))
 }
 
-fn keep_damaged(ctx: &egui::Context, problems: &str) -> Option<Answer> {
+fn keep_damaged(ctx: &egui::Context, problems: &str, password_in_doubt: bool) -> Option<Answer> {
+    let title = if password_in_doubt { text::PASSWORD_OR_DAMAGED } else { text::DAMAGED_TITLE };
     let (clicked, escape) = modal(ctx, "damaged", |ui| {
-        ui.heading(text::DAMAGED_TITLE);
+        ui.heading(title);
         ui.label(text::DAMAGED_TEXT);
         detail(ui, "damaged text", problems);
         buttons(ui, [(text::KEEP_FILES, true), (text::DISCARD, true)])
@@ -259,7 +262,7 @@ impl ExtractDialog {
             only_selected,
             folder: archive.parent().unwrap_or(Path::new("/")).to_owned(),
             use_new_folder: !only_selected,
-            new_folder: name_without_extensions(&name).to_owned(),
+            new_folder: new_folder_name(&name),
         }
     }
 
@@ -292,6 +295,17 @@ impl ExtractDialog {
             None => Reply::Wait,
         }
     }
+}
+
+/// A name for an ordinary folder next to the archive.
+fn new_folder_name(archive: &str) -> String {
+    let mut name = name_without_extensions(archive);
+    while is_bundle(Path::new(name))
+        && let Some((stem, _)) = name.rsplit_once('.')
+    {
+        name = stem;
+    }
+    if name == archive { format!("{name} 2") } else { name.to_owned() }
 }
 
 /// Removes `.zip`, `.tar.gz`, `.7z.001` and similar endings.
@@ -546,10 +560,14 @@ mod tests {
             ("a.tar.gz", "a"),
             ("a.7z.001", "a"),
             ("a.part1.rar", "a"),
-            (".hidden", ".hidden"),
-            ("plain", "plain"),
+            ("Name.app.zip", "Name"),
+            ("Name.APP.tar.gz", "Name"),
+            ("Some.framework.7z", "Some"),
+            // The archive itself has the name without an ending.
+            (".hidden", ".hidden 2"),
+            ("plain", "plain 2"),
         ] {
-            assert_eq!(name_without_extensions(name), expected);
+            assert_eq!(new_folder_name(name), expected);
         }
     }
 

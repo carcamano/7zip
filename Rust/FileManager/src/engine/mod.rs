@@ -25,7 +25,7 @@ pub use error::{Error, Result};
 pub use extract::{Decisions, ExtractRequest, ExtractSummary, Selection};
 pub use listing::{Archive, Entry};
 pub use locate::{find_installed, verify};
-pub use merge::{ConflictPolicy, MergeReport};
+pub use merge::{ConflictPolicy, MergeReport, is_bundle};
 pub use process::CancelToken;
 pub use progress::Progress;
 pub use quarantine::QUARANTINE;

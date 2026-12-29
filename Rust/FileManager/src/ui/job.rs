@@ -26,7 +26,7 @@ pub enum Outcome {
 
 pub enum Question {
     Conflicts(Vec<PathBuf>),
-    KeepDamaged(String),
+    KeepDamaged { detail: String, password_in_doubt: bool },
 }
 
 pub enum Answer {
@@ -74,11 +74,9 @@ impl Decisions for &Reporter {
         }
     }
 
-    fn keep_damaged(&mut self, detail: &str) -> bool {
-        matches!(
-            self.ask(Question::KeepDamaged(detail.to_owned())),
-            Some(Answer::KeepDamaged(true))
-        )
+    fn keep_damaged(&mut self, detail: &str, password_in_doubt: bool) -> bool {
+        let question = Question::KeepDamaged { detail: detail.to_owned(), password_in_doubt };
+        matches!(self.ask(question), Some(Answer::KeepDamaged(true)))
     }
 }
 
@@ -136,6 +134,11 @@ impl Job {
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => return None,
             }
         }
+    }
+
+    /// Whether the open question says that the password can be wrong.
+    pub fn doubts_password(&self) -> bool {
+        matches!(self.question, Some(Question::KeepDamaged { password_in_doubt: true, .. }))
     }
 
     pub fn answer(&mut self, answer: Answer) {

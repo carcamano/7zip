@@ -59,8 +59,6 @@ pub struct App {
     protected: Option<(Protected, Option<Password>)>,
     dialog: Option<Dialog>,
     notice: Option<Notice>,
-    /// Files to handle as soon as `7zz` was found.
-    waiting: Vec<PathBuf>,
     /// Files of a drop that may not be complete yet.
     dropped: Vec<PathBuf>,
     menu: Option<MenuBar>,
@@ -68,7 +66,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, menu: Option<MenuBar>, paths: Vec<PathBuf>) -> Self {
+    pub fn new(ctx: &egui::Context, menu: Option<MenuBar>) -> Self {
         style::apply(ctx);
         let mut app = Self {
             program: Program::Searching,
@@ -78,7 +76,6 @@ impl App {
             protected: None,
             dialog: None,
             notice: None,
-            waiting: paths,
             dropped: Vec::new(),
             menu,
             title: String::new(),
@@ -153,7 +150,7 @@ impl App {
         }
     }
 
-    /// Handles files from a drop or from the command line.
+    /// Handles files from a drop.
     fn take_files(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
@@ -230,11 +227,11 @@ impl App {
         self.job = Some(job);
     }
 
-    fn finish(&mut self, ctx: &egui::Context, outcome: Outcome) {
+    fn finish(&mut self, outcome: Outcome) {
         let protected = self.protected.take();
         let error = match outcome {
             Outcome::Program(result) => {
-                self.program_found(ctx, result);
+                self.program_found(result);
                 return;
             }
             Outcome::Opened(Ok((archive, tree))) => {
@@ -243,7 +240,9 @@ impl App {
                 return;
             }
             Outcome::Extracted(Ok(summary)) => {
-                self.accept_password(protected);
+                if summary.damaged.is_empty() {
+                    self.accept_password(protected);
+                }
                 self.extracted(&summary);
                 return;
             }
@@ -282,6 +281,9 @@ impl App {
                 self.ask_password(operation, password.is_some());
             }
             (error, _) => {
+                if matches!(error, Error::WrongPasswordOrDamaged(_)) {
+                    self.password = None;
+                }
                 self.dialog = Some(Dialog::Message {
                     title: text::FAILED_TITLE.into(),
                     body: text::error(&error),
@@ -296,17 +298,9 @@ impl App {
         }
     }
 
-    fn program_found(
-        &mut self,
-        ctx: &egui::Context,
-        result: Option<engine::Result<(Engine, String)>>,
-    ) {
+    fn program_found(&mut self, result: Option<engine::Result<(Engine, String)>>) {
         match result {
-            Some(Ok((engine, version))) => {
-                self.program = Program::Found(engine, version);
-                let paths = std::mem::take(&mut self.waiting);
-                self.take_files(ctx, paths);
-            }
+            Some(Ok((engine, version))) => self.program = Program::Found(engine, version),
             Some(Err(error)) => {
                 self.dialog = Some(Dialog::Message {
                     title: text::FAILED_TITLE.into(),
@@ -385,7 +379,10 @@ impl App {
     pub fn update(&mut self, ctx: &egui::Context) {
         if let Some(outcome) = self.job.as_mut().and_then(Job::poll) {
             self.job = None;
-            self.finish(ctx, outcome);
+            self.finish(outcome);
+        }
+        if self.job.as_ref().is_some_and(Job::doubts_password) {
+            self.password = None;
         }
         while let Some(command) = self.menu.as_ref().and_then(MenuBar::next) {
             self.command(ctx, command);

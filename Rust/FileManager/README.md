@@ -57,11 +57,16 @@ without a screen.
 there are many, and wildcards are off (`-spd`).
 
 **Passwords.** A password is written to the standard input of `7zz`. It is never an argument,
-where other programs could see it, and it is not saved.
+where other programs could see it, and it is not saved. For some encrypted archives `7zz`
+cannot tell a wrong password from damaged data. Then the window says so, shows the message of
+`7zz`, and offers to keep the files that could be extracted.
 
 **Extraction.** `7zz` extracts to a private folder next to the destination. The result is moved
 into place only when it is complete, so a cancelled operation leaves nothing behind. Existing
-items are replaced only if the user says so.
+items are replaced only if the user says so. If a replacement fails and the old item cannot be
+put back, the private folder stays and the message says where the old item is. Nothing is
+extracted into an existing app or another bundle, because that would break its signature. The
+suggested folder for `Name.app.zip` is therefore `Name`.
 
 **Symbolic links.** By default `7zz` does not create a link that passes through another link.
 All macOS frameworks have such links, so a zipped app can be incomplete after extraction.
@@ -91,6 +96,7 @@ screen readers. The crates rfd and muda add the native panels and menu bar.
 
 ## Known limits
 
+- An archive in several parts opens from its first part, such as `name.7z.001`.
 - `7zz` lists a line break in a name as `_`. Such an item can be extracted with the whole
   archive or with its folder, but not on its own.
 - `7zz` accepts only ASCII passwords for new zip archives.
@@ -102,7 +108,8 @@ screen readers. The crates rfd and muda add the native panels and menu bar.
   make the signature invalid, and this program does not merge them.
 - Folders without write permission for the owner get it during extraction.
 - If the program is killed, a hidden folder `.7zz-frontend-…` can stay next to the
-  destination. It can be deleted.
+  destination. It can be deleted, but first look for an item named `replaced-…` in it: that is
+  an old item that was being replaced.
 
 ## License
 

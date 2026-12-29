@@ -34,7 +34,7 @@ pub struct MergeReport {
 
 /// Folders that the Finder shows as one item. Mixing the files of two versions would break
 /// the code signature, so such a folder is replaced, skipped or renamed as a whole.
-fn is_bundle(path: &Path) -> bool {
+pub fn is_bundle(path: &Path) -> bool {
     const BUNDLES: [&str; 7] = ["app", "appex", "bundle", "framework", "kext", "plugin", "xpc"];
     path.extension()
         .and_then(OsStr::to_str)
@@ -47,6 +47,19 @@ fn existing(path: &Path) -> Result<Option<Metadata>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(Error::Io(path.into(), error)),
     }
+}
+
+/// Refuses a destination that is a file, or that is a bundle or inside of one. New files would
+/// break the signature of an app without a question.
+pub fn check_destination(to: &Path) -> Result<()> {
+    let Some(found) = to.ancestors().find(|path| fs::symlink_metadata(path).is_ok()) else {
+        return Ok(());
+    };
+    let real = found.canonicalize().map_err(Error::io(found))?;
+    if !real.is_dir() || real.ancestors().any(is_bundle) {
+        return Err(Error::NotOrdinaryFolder(found.into()));
+    }
+    Ok(())
 }
 
 enum Step {
@@ -138,16 +151,23 @@ pub fn merge(
                 number += 1;
                 let old = staging.replaced(number);
                 fs::rename(target, &old).map_err(Error::io(target))?;
-                if let Err(error) = rename_new(source, target) {
-                    let _ = rename_new(&old, target);
-                    return Err(Error::Io(target.into(), error));
-                }
+                put_in_place(source, target, old, staging)?;
                 report.replaced += 1;
             }
         }
         Ok(())
     })?;
     Ok(report)
+}
+
+/// Moves `source` to `target`, or puts the item that was there back from `old`.
+fn put_in_place(source: &Path, target: &Path, old: PathBuf, staging: &Staging) -> Result<()> {
+    let Err(error) = rename_new(source, target) else { return Ok(()) };
+    if rename_new(&old, target).is_ok() {
+        return Err(Error::Io(target.into(), error));
+    }
+    staging.keep();
+    Err(Error::NotRestored { item: target.into(), kept: old, error })
 }
 
 /// Uses `name 2.ext`, `name 3.ext` and so on, like the Finder.
@@ -234,6 +254,36 @@ mod tests {
         assert_eq!(s.merge(ConflictPolicy::Rename).renamed, 2);
         assert_eq!((s.read("d/a.txt").as_str(), s.read("d/a 2.txt").as_str()), ("old", "new"));
         assert_eq!((s.read("b 2").as_str(), s.read("b 3").as_str()), ("old", "new"));
+    }
+
+    #[test]
+    fn a_failed_replacement_puts_the_old_item_back() {
+        let s = setup(&[], &[]);
+        let (target, old) = (s.to.join("a"), s.staging.replaced(1));
+        fs::write(&old, "old").unwrap();
+        let result = put_in_place(&s.from.join("missing"), &target, old, &s.staging);
+        assert!(matches!(result, Err(Error::Io(..))));
+        assert_eq!(s.read("a"), "old");
+        let dir = s.staging.dir().to_owned();
+        drop(s);
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn an_old_item_that_cannot_be_put_back_is_kept() {
+        // Another program created the target again after the old item was moved away.
+        let s = setup(&["a"], &["a"]);
+        let (source, target) = (s.from.join("a"), s.to.join("a"));
+        let old = s.staging.replaced(1);
+        fs::write(&old, "original").unwrap();
+        let result = put_in_place(&source, &target, old, &s.staging);
+        assert_eq!(s.read("a"), "old");
+        let dir = s.staging.dir().to_owned();
+        drop(s);
+        let Err(Error::NotRestored { item, kept, .. }) = result else { panic!("{result:?}") };
+        let contents = fs::read_to_string(kept);
+        fs::remove_dir_all(dir).unwrap();
+        assert_eq!((item, contents.unwrap().as_str()), (target, "original"));
     }
 
     #[test]

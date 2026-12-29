@@ -48,7 +48,8 @@ pub const SHOW_IN_FINDER: &str = "Show in Finder";
 pub const CHOOSE_FOLDER: &str = "Choose…";
 
 pub const PASSWORD_TITLE: &str = "Password needed";
-pub const PASSWORD_WRONG: &str = "This password is not correct. Try again.";
+pub const PASSWORD_WRONG: &str =
+    "This password is not correct, or the archive is damaged. Try again.";
 pub const PASSWORD: &str = "Password";
 pub const PASSWORD_REPEAT: &str = "Repeat password";
 pub const PASSWORD_SHOW: &str = "Show password";
@@ -82,6 +83,7 @@ pub const KEEP_BOTH: &str = "Keep Both";
 pub const CONFLICT_HINT: &str =
     "“Keep Both” gives the new items another name. “Skip” leaves the existing items as they are.";
 pub const DAMAGED_TITLE: &str = "Some items are damaged";
+pub const PASSWORD_OR_DAMAGED: &str = "The password is wrong or the data is damaged";
 pub const DAMAGED_TEXT: &str =
     "Do you want to keep what could be extracted? The damaged files can be incomplete.";
 pub const KEEP_FILES: &str = "Keep Files";
@@ -176,7 +178,7 @@ pub fn created(name: &str) -> String {
 pub fn extract_notes(summary: &ExtractSummary) -> String {
     let mut notes = Vec::new();
     if !summary.damaged.is_empty() {
-        notes.push(format!("Some files are damaged:\n{}", summary.damaged));
+        notes.push(format!("Some files could not be read correctly:\n{}", summary.damaged));
     }
     if !summary.refused_links.is_empty() {
         notes.push(format!(
@@ -223,6 +225,7 @@ pub fn error(error: &Error) -> String {
         Error::Cancelled => "Cancelled.".into(),
         Error::PasswordRequired => "A password is needed.".into(),
         Error::WrongPassword => PASSWORD_WRONG.into(),
+        Error::WrongPasswordOrDamaged(detail) => format!("{PASSWORD_OR_DAMAGED}.\n\n{detail}"),
         Error::InvalidPassword => PASSWORD_INVALID.into(),
         Error::InvalidZipPassword => PASSWORD_ZIP.into(),
         Error::NotArchive(detail) => {
@@ -242,8 +245,19 @@ pub fn error(error: &Error) -> String {
              another folder.",
             path.display()
         ),
+        Error::NotOrdinaryFolder(path) => format!(
+            "Nothing can be extracted to “{}”, because it is a file, an app or a part of an app. \
+             Choose another folder.",
+            path.display()
+        ),
         Error::OutputExists(path) => format!("“{}” already exists.", path.display()),
         Error::Failed(detail) => detail.clone(),
+        Error::NotRestored { item, kept, error } => format!(
+            "“{}” could not be replaced: {error}\n\nThe old item could not be put back. It is now \
+             here:\n{}",
+            item.display(),
+            kept.display()
+        ),
         Error::Io(path, error) => format!("{}: {error}", path.display()),
     }
 }

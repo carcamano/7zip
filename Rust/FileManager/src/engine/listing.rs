@@ -60,7 +60,6 @@ impl Engine {
         cancel: &CancelToken,
     ) -> Result<Archive> {
         let path = std::path::absolute(path).map_err(Error::io(path))?;
-        let path = first_volume(&path);
         std::fs::File::open(&path).map_err(Error::io(&path))?;
         let mut parser = ListingParser::default();
         let args = command::list(&path);
@@ -84,18 +83,6 @@ impl Engine {
         }
         Ok(archive)
     }
-}
-
-/// For a later part of a set such as `name.7z.002`, returns the first part if it exists.
-fn first_volume(path: &Path) -> PathBuf {
-    let number = path.extension().and_then(|text| text.to_str()).unwrap_or_default();
-    if number.len() >= 3 && number.bytes().all(|byte| byte.is_ascii_digit()) {
-        let first = path.with_extension(format!("{:0width$}", 1, width = number.len()));
-        if first.is_file() {
-            return first;
-        }
-    }
-    path.to_owned()
 }
 
 #[derive(Default, PartialEq)]
