@@ -1,10 +1,10 @@
-# Front End for 7zz
+# 7-Zip Mac GUI
 
 A macOS window for the `7zz` program of 7-Zip, written in Rust.
 
-It is an unofficial front end and not a release of the 7-Zip project. It does not contain
-the 7-Zip engine: it starts the `7zz` program that is already installed, as a separate
-process. Nothing in the C and C++ code of 7-Zip was changed for it.
+This is an unofficial program, not made by the author of 7-Zip. It does not contain the
+7-Zip engine: it starts the `7zz` program that is already installed, as a separate process.
+Nothing in the C and C++ code of 7-Zip was changed for it.
 
 ## What it does
 
@@ -22,12 +22,15 @@ You need macOS 11 or later, Rust 1.95 or later and the Command Line Tools
 
     ./make-app.sh
 
-This makes `target/Front End for 7zz.app` with an ad-hoc signature, for use on the same Mac.
+This makes `target/7-Zip Mac GUI.app` with an ad-hoc signature, for use on the same Mac.
 
 The app needs `7zz`, from <https://7-zip.org> or with `brew install sevenzip`. It looks in the
 usual folders (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, `/usr/bin`, `~/bin`,
 `~/.local/bin`) and in `PATH`. For another place use *File > Choose 7zz…*. It was tested with
 7-Zip 26.06.
+
+The icon is `icon/AppIcon.icns`. `icon/make-icon.sh` draws it again from the SVG files in that
+folder. It needs a macOS whose `sips` can read SVG.
 
 ## Tests
 
@@ -116,13 +119,16 @@ screen readers. The crates rfd and muda add the native panels and menu bar.
 - Some other tools store such attributes in `._` files next to the originals. Inside an app they
   make the signature invalid, and this program does not merge them.
 - Folders without write permission for the owner get it during extraction.
-- If the program is killed, a hidden folder `.7zz-frontend-…` can stay next to the
+- If the program is killed, a hidden folder `.7zip-mac-gui-…` can stay next to the
   destination. It can be deleted, but first look for an item named `replaced-…` in it: that is
   an old item that was being replaced.
 
 ## License
 
 GNU LGPL 2.1 or later, like 7-Zip. See `DOC/License.txt` and `DOC/copying.txt`.
+
+The logo in the icon belongs to the 7-Zip project. It shows which program does the work; this
+program is unofficial.
 
 The program uses these crates directly:
 

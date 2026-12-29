@@ -9,7 +9,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 fn file() -> Option<PathBuf> {
-    let folder = "Library/Application Support/org.example.sevenzz-frontend";
+    let folder = "Library/Application Support/org.example.sevenzip-mac-gui";
     Some(std::env::home_dir()?.join(folder).join("7zz-path"))
 }
 

@@ -2391,7 +2391,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sevenzz-frontend"
+name = "sevenzip-mac-gui"
 version = "0.1.0"
 dependencies = [
  "eframe",

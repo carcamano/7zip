@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use super::command::OUTPUT;
 use super::{Error, Result};
 
-const TEMPLATE: &str = ".7zz-frontend-XXXXXX";
+const TEMPLATE: &str = ".7zip-mac-gui-XXXXXX";
 
 pub struct Staging {
     dir: PathBuf,

@@ -14,7 +14,7 @@ use eframe::egui::{
     self, Context, Event, FontId, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape,
     accesskit, pos2, vec2,
 };
-use sevenzz_frontend::ui::{App, text};
+use sevenzip_mac_gui::ui::{App, text};
 
 #[derive(Debug)]
 struct Dropped(PathBuf);
@@ -48,7 +48,7 @@ impl Drop for Window {
 
 impl Window {
     fn new(name: &str) -> Self {
-        let name = format!("7zz-frontend-window-{}-{name}", std::process::id());
+        let name = format!("7zip-mac-gui-window-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().canonicalize().unwrap().join(name);
         fs::create_dir(&folder).unwrap();
         let ctx = Context::default();

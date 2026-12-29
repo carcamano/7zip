@@ -11,7 +11,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use sevenzz_frontend::engine::*;
+use sevenzip_mac_gui::engine::*;
 
 const ODD_NAMES: [&str; 9] = [
     "-dash",
@@ -32,7 +32,7 @@ impl Temp {
     fn new() -> Self {
         static NUMBER: AtomicUsize = AtomicUsize::new(0);
         let name = format!(
-            "7zz-frontend-test-{}-{}",
+            "7zip-mac-gui-test-{}-{}",
             std::process::id(),
             NUMBER.fetch_add(1, Ordering::Relaxed)
         );
@@ -534,7 +534,7 @@ fn an_unsupported_method_is_not_damage() {
     let archive = open(&output);
     let error = engine().test(&archive, None, &no_cancel(), |_| {}).unwrap_err();
     assert!(matches!(&error, Error::Incomplete(text) if text.contains("Unsupported Method : a")));
-    assert!(!sevenzz_frontend::ui::text::error(&error).contains("damaged"));
+    assert!(!sevenzip_mac_gui::ui::text::error(&error).contains("damaged"));
 
     let request = ExtractRequest {
         archive: &archive,

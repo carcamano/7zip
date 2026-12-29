@@ -7,9 +7,9 @@ use std::path::Path;
 
 use crate::engine::{Error, ExtractSummary, Format};
 
-pub const APP_NAME: &str = "Front End for 7zz";
-pub const ABOUT: &str = "An unofficial window for the 7zz program of 7-Zip. \
-    It is not a release of the 7-Zip project.";
+pub const APP_NAME: &str = "7-Zip Mac GUI";
+pub const ABOUT: &str = "An unofficial program, not made by the author of 7-Zip. \
+    It uses the installed 7zz.";
 
 pub const OPEN: &str = "Open…";
 pub const NEW_ARCHIVE: &str = "New Archive…";

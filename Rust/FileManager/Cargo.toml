@@ -1,5 +1,5 @@
 [package]
-name = "sevenzz-frontend"
+name = "sevenzip-mac-gui"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
@@ -8,11 +8,11 @@ license = "LGPL-2.1-or-later"
 publish = false
 
 [lib]
-name = "sevenzz_frontend"
+name = "sevenzip_mac_gui"
 path = "src/lib.rs"
 
 [[bin]]
-name = "sevenzz-frontend"
+name = "sevenzip-mac-gui"
 path = "src/main.rs"
 
 [dependencies]

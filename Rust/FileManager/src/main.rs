@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 use eframe::egui;
-use sevenzz_frontend::ui::{App, MenuBar, text};
+use sevenzip_mac_gui::ui::{App, MenuBar, text};
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -10,7 +10,7 @@ fn main() -> eframe::Result {
             .with_title(text::APP_NAME)
             .with_inner_size([860.0, 560.0])
             .with_min_inner_size([620.0, 400.0])
-            // Without this, eframe shows its own logo in the Dock.
+            // Without this, eframe replaces the icon of the app in the Dock with its own logo.
             .with_icon(egui::IconData::default()),
         ..Default::default()
     };

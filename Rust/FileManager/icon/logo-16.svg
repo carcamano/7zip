@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- The same logo for 16 pixels, with every edge on a whole pixel. -->
+<rect width="16" height="16" rx="3.6" fill="#b4b4b4"/>
+<rect x=".2" y=".2" width="15.6" height="15.6" rx="3.4" fill="#f6f6f6"/>
+<path fill="#8c8c8c" d="M5 4H16V13H5Z"/>
+<path fill="#fff" d="M5 5H15.4V12H5Z"/>
+<path d="M0 3H5V13H0Z"/>
+<path fill="#fff" d="M1 5h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM3 6h1v1h-1zM3 7h1v1h-1zM2 8h1v1h-1zM2 9h1v1h-1zM2 10h1v1h-1z"/>
+<path d="M6 6h1v1h-1zM7 6h1v1h-1zM8 6h1v1h-1zM8 7h1v1h-1zM7 8h1v1h-1zM6 9h1v1h-1zM6 10h1v1h-1zM7 10h1v1h-1zM8 10h1v1h-1zM10 6h1v5h-1zM12 6h1v1h-1zM13 6h1v1h-1zM14 6h1v1h-1zM12 7h1v1h-1zM14 7h1v1h-1zM12 8h1v1h-1zM13 8h1v1h-1zM14 8h1v1h-1zM12 9h1v1h-1zM12 10h1v1h-1z"/>
+</svg>
