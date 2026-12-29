@@ -72,6 +72,23 @@ links that stay inside the extracted items when every step is followed.
 **Quarantine.** If the archive has the attribute `com.apple.quarantine`, which macOS gives to
 downloaded files, the extracted files get it too. So Gatekeeper still checks them.
 
+## Choices
+
+**Folder.** The top folders of the repository are languages (`Asm`, `C`, `CPP`), and the
+Windows program with the same purpose is `CPP/7zip/UI/FileManager`. Hence `Rust/FileManager`.
+
+**Toolkit.** The screens use egui. Three toolkits for Rust were compared:
+
+| | egui 0.38 | Slint 1.19 | iced 0.14 |
+|---|---|---|---|
+| License | MIT or Apache-2.0 | GPL-3.0, or its own terms | MIT |
+| Files dropped from the Finder | yes | not in its winit backend | yes |
+| Support for screen readers | yes | yes | no |
+| Crates in a macOS build | about 140, with panels and menu | about 250 | about 155 |
+
+egui is the only one with a license that fits the LGPL without conditions, dropped files and
+screen readers. The crates rfd and muda add the native panels and menu bar.
+
 ## Known limits
 
 - `7zz` lists a line break in a name as `_`. Such an item can be extracted with the whole
@@ -81,6 +98,8 @@ downloaded files, the extracted files get it too. So Gatekeeper still checks the
 - A `.tar.gz` file shows the `.tar` file inside it, as in 7-Zip. Extract it first.
 - Extended attributes other than quarantine are not kept. Zip files from the Finder can have
   them in a `__MACOSX` folder, which is extracted like any other folder.
+- Some other tools store such attributes in `._` files next to the originals. Inside an app they
+  make the signature invalid, and this program does not merge them.
 - Folders without write permission for the owner get it during extraction.
 - If the program is killed, a hidden folder `.7zz-frontend-…` can stay next to the
   destination. It can be deleted.
