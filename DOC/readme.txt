@@ -292,6 +292,10 @@ Windows           common files for Windows related code
     FileManager   7zFM.exe: 7-Zip File Manager
     GUI           7zG.exe: 7-Zip GUI version
 
+Rust - Source code in Rust
+
+  FileManager     unofficial macOS front end for 7zz, see Rust/FileManager/README.md
+
 
 
 ---

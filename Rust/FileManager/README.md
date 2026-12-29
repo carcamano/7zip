@@ -25,7 +25,7 @@ You need macOS 11 or later, Rust 1.95 or later and the Command Line Tools
 This makes `target/Front End for 7zz.app` with an ad-hoc signature, for use on the same Mac.
 
 The app needs `7zz`, from <https://7-zip.org> or with `brew install sevenzip`. It looks in the
-usual folders (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, `~/bin`,
+usual folders (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, `/usr/bin`, `~/bin`,
 `~/.local/bin`) and in `PATH`. For another place use *File > Choose 7zz…*. It was tested with
 7-Zip 26.06.
 
@@ -133,7 +133,8 @@ The program uses these crates directly:
 | muda | menu bar of macOS | MIT or Apache-2.0 |
 | libc | system calls for rename, attributes, signals | MIT or Apache-2.0 |
 
-All crates in the macOS build, by license. Each one can be used in a program under the LGPL.
+All crates that Cargo resolves for macOS, by license. Some are optional and are not compiled.
+Each one can be used in a program under the LGPL.
 Crates that are only under Apache-2.0 fit version 3 of the LGPL, which "or later" allows.
 
 | License | Crates |
