@@ -22,6 +22,10 @@ eframe = { version = "0.38.1", default-features = false, features = ["accesskit"
 libc = "0.2"
 # Native menu bar.
 muda = { version = "0.22", default-features = false }
+# The event for files that the Finder opens. eframe and muda use these crates too.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSNotification", "NSString", "NSURL"] }
 # Native open panels.
 rfd = { version = "0.18", default-features = false }
 

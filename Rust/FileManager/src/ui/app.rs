@@ -12,6 +12,7 @@ use super::browser::Browser;
 use super::dialogs::{self, CreateDialog, ExtractDialog, PasswordDialog, Reply};
 use super::job::{Job, Outcome};
 use super::menu::{Available, Command, MenuBar};
+use super::open::OpenQueue;
 use super::{settings, style, text};
 use crate::engine::{
     self, Archive, Engine, Error, ExtractRequest, ExtractSummary, Password, Selection, Tree,
@@ -61,13 +62,16 @@ pub struct App {
     notice: Option<Notice>,
     /// Files of a drop that may not be complete yet.
     dropped: Vec<PathBuf>,
+    /// Files that macOS asked the app to open.
+    opened: OpenQueue,
     menu: Option<MenuBar>,
     title: String,
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, menu: Option<MenuBar>) -> Self {
+    pub fn new(ctx: &egui::Context, menu: Option<MenuBar>, opened: OpenQueue) -> Self {
         style::apply(ctx);
+        opened.connect(ctx);
         let mut app = Self {
             program: Program::Searching,
             browser: None,
@@ -77,6 +81,7 @@ impl App {
             dialog: None,
             notice: None,
             dropped: Vec::new(),
+            opened,
             menu,
             title: String::new(),
         };
@@ -167,6 +172,21 @@ impl App {
                 self.run(ctx, Protected::Open(path.clone()), None);
             }
             _ => self.dialog = Some(Dialog::Create(CreateDialog::new(paths))),
+        }
+    }
+
+    /// Handles files that macOS asked the app to open. It is the same as a drop, but a single file
+    /// is always opened as an archive: it is never added to a new one.
+    fn open_files(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        // egui does not know if the window is in the Dock. If it is not, this does nothing.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        match &paths[..] {
+            [path] if path.is_file() => {
+                if self.available().idle {
+                    self.run(ctx, Protected::Open(path.clone()), None);
+                }
+            }
+            _ => self.take_files(ctx, paths),
         }
     }
 
@@ -375,7 +395,7 @@ impl App {
         self.dialog = Some(dialog);
     }
 
-    /// Handles news from the job, the menu and dropped files.
+    /// Handles news from the job, the menu and macOS.
     pub fn update(&mut self, ctx: &egui::Context) {
         if let Some(outcome) = self.job.as_mut().and_then(Job::poll) {
             self.job = None;
@@ -386,6 +406,12 @@ impl App {
         }
         while let Some(command) = self.menu.as_ref().and_then(MenuBar::next) {
             self.command(ctx, command);
+        }
+        // Until `7zz` is found, the files stay in the queue.
+        while self.engine().is_some()
+            && let Some(paths) = self.opened.next()
+        {
+            self.open_files(ctx, paths);
         }
         if let Some(menu) = &self.menu {
             menu.update(self.available());

@@ -13,7 +13,8 @@ Nothing in the C and C++ code of 7-Zip was changed for it.
 - creates 7z and zip archives, with compression level and password;
 - tests an archive, with progress and a cancel button;
 - accepts files that are dropped on the window: one archive is opened, other files start a
-  new archive.
+  new archive;
+- opens archives from the Finder, with *Open With* or a drop on the icon in the Dock.
 
 ## Build
 
@@ -65,6 +66,13 @@ archive refuses the password for every encrypted item, or an archive with hidden
 open, the window asks again. In other cases `7zz` cannot tell a wrong password from damaged
 data, and one zip archive can have items with different passwords. Then the window says so and
 shows the message of `7zz`.
+
+**Opening from the Finder.** `Info.plist` declares the archive types with the rank *Alternate*, so
+the app is in the *Open With* menu, but does not replace another app as the default. A type that no
+other app opens, such as `rar` on a new Mac, does open with it. macOS sends the files as an Apple
+event, which `src/ui/open.rs` receives, because the window library has no code for it. One file is
+opened as an archive. Several files are the same as a drop: they start a new archive. While an
+operation runs or a dialog is open, the request is ignored, also as for a drop.
 
 **Problems with some items.** Damaged data, an unsupported method or a name that is too long can
 affect only a part of an archive. The window shows which items `7zz` reported, and offers to keep
@@ -138,6 +146,8 @@ The program uses these crates directly:
 | rfd | open panels of macOS | MIT |
 | muda | menu bar of macOS | MIT or Apache-2.0 |
 | libc | system calls for rename, attributes, signals | MIT or Apache-2.0 |
+| objc2, objc2-foundation | the event for files that macOS asks to open | MIT |
+| objc2-app-kit | the same | MIT, Apache-2.0 or Zlib |
 
 All crates that Cargo resolves for macOS, by license. Some are optional and are not compiled.
 Each one can be used in a program under the LGPL.

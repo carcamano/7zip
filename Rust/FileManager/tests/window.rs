@@ -14,7 +14,7 @@ use eframe::egui::{
     self, Context, Event, FontId, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape,
     accesskit, pos2, vec2,
 };
-use sevenzip_mac_gui::ui::{App, text};
+use sevenzip_mac_gui::ui::{App, OpenQueue, text};
 
 #[derive(Debug)]
 struct Dropped(PathBuf);
@@ -32,6 +32,8 @@ impl egui::DroppedFile for Dropped {
 struct Window {
     ctx: Context,
     app: App,
+    /// Files that macOS asks the app to open.
+    opened: OpenQueue,
     time: f64,
     /// The label or value, the place, and whether a click has an effect.
     elements: Vec<(String, Rect, bool)>,
@@ -48,16 +50,22 @@ impl Drop for Window {
 
 impl Window {
     fn new(name: &str) -> Self {
+        let mut window = Self::starting(name);
+        window.wait_for(text::EMPTY_TITLE);
+        window
+    }
+
+    /// The window before it has found `7zz`.
+    fn starting(name: &str) -> Self {
         let name = format!("7zip-mac-gui-window-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().canonicalize().unwrap().join(name);
         fs::create_dir(&folder).unwrap();
         let ctx = Context::default();
         ctx.enable_accesskit();
-        let app = App::new(&ctx, None);
+        let opened = OpenQueue::default();
+        let app = App::new(&ctx, None, opened.clone());
         let symbols = BTreeSet::new();
-        let mut window = Self { ctx, app, time: 0.0, elements: Vec::new(), symbols, folder };
-        window.wait_for(text::EMPTY_TITLE);
-        window
+        Self { ctx, app, opened, time: 0.0, elements: Vec::new(), symbols, folder }
     }
 
     fn write(&self, name: &str, contents: &str) -> PathBuf {
@@ -288,6 +296,62 @@ fn passwords_and_keyboard() {
     window.click(text::REPLACE);
     window.wait_for("Created “secret.7z”");
     assert_ne!(fs::read(window.folder.join("in/secret.7z")).unwrap(), before);
+}
+
+#[test]
+fn files_that_macos_asks_to_open() {
+    // The request that starts the app comes before `7zz` is found.
+    let mut window = Window::starting("open");
+    let text_file = window.write("in/note.txt", "n");
+    let inner = window.write("in/inner file.txt", "i");
+    let first = window.folder.join("in/ação 1.7z");
+    let secret = window.folder.join("in/secret.7z");
+    let create = |archive: &Path, options: &[&str]| {
+        let mut command = std::process::Command::new("7zz");
+        command.args(["a", "-bso0", "-bsp0"]).args(options).arg(archive).arg(&inner);
+        assert!(command.stdin(std::process::Stdio::null()).status().unwrap().success());
+    };
+    create(&first, &[]);
+    create(&secret, &["-psecret", "-mhe=on"]);
+    window.opened.push(vec![first.clone()]);
+    window.wait_for("inner file.txt, 1 B");
+    assert!(window.has("1.7z") && !window.has(text::CREATE_TITLE));
+
+    // The app is running: a password question, and other files are ignored during it.
+    window.opened.push(vec![secret]);
+    window.wait_for(text::PASSWORD_TITLE);
+    window.opened.push(vec![first.clone()]);
+    window.frame(Vec::new(), &[]);
+    assert!(window.has(text::PASSWORD_TITLE));
+    window.enter("secret");
+    window.key(Key::Enter, Modifiers::NONE);
+    window.wait_for("secret.7z");
+    window.wait_for("inner file.txt, 1 B");
+
+    // One file is always opened. If it is not an archive, there is an error, not a new archive.
+    window.opened.push(vec![text_file.clone()]);
+    window.wait_for(text::FAILED_TITLE);
+    window.click(text::OK);
+    assert!(window.has("secret.7z") && !window.has(text::CREATE_TITLE));
+
+    // Several files are the same as a drop.
+    window.opened.push(vec![text_file.clone(), inner.clone()]);
+    window.wait_for(text::CREATE_TITLE);
+    assert!(window.has("Items: 2"));
+    // An archive is not added to the new one.
+    window.opened.push(vec![first.clone()]);
+    window.frame(Vec::new(), &[]);
+    window.frame(Vec::new(), &[]);
+    assert!(window.has(text::CREATE_TITLE) && window.has("Items: 2"));
+    window.click(text::CANCEL);
+
+    // The requests that were ignored do not come back later.
+    for _ in 0..5 {
+        window.frame(Vec::new(), &[]);
+    }
+    assert!(window.has("secret.7z") && !window.has("1.7z"));
+    window.opened.push(vec![first]);
+    window.wait_for("1.7z");
 }
 
 #[test]

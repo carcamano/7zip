@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 use eframe::egui;
-use sevenzip_mac_gui::ui::{App, MenuBar, text};
+use sevenzip_mac_gui::ui::{App, MenuBar, OpenHandler, OpenQueue, text};
 
 fn main() -> eframe::Result {
+    let opened = OpenQueue::default();
+    let _handler = OpenHandler::install(opened.clone());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(text::APP_NAME)
@@ -19,7 +21,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|context| {
             let menu = MenuBar::install(&context.egui_ctx)?;
-            Ok(Box::new(App::new(&context.egui_ctx, Some(menu))))
+            Ok(Box::new(App::new(&context.egui_ctx, Some(menu), opened)))
         }),
     )
 }

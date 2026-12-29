@@ -9,9 +9,11 @@ mod browser;
 mod dialogs;
 mod job;
 mod menu;
+mod open;
 mod settings;
 mod style;
 pub mod text;
 
 pub use app::App;
 pub use menu::MenuBar;
+pub use open::{OpenHandler, OpenQueue};
