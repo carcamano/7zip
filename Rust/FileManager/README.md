@@ -109,9 +109,10 @@ screen readers. The crates rfd and muda add the native panels and menu bar.
   archive or with its folder, but not on its own.
 - `7zz` accepts only ASCII passwords for new zip archives.
 - Absolute links are not created. The program reports each link that it leaves out.
-- A `.tar.gz` file shows the `.tar` file inside it, as in 7-Zip. Extract it first.
-- Extended attributes other than quarantine are not kept. Zip files from the Finder can have
-  them in a `__MACOSX` folder, which is extracted like any other folder.
+- A `.tar.gz` or `.tar.xz` file shows the `.tar` file inside it, as in 7-Zip. Extract it first.
+- Extended attributes other than quarantine are not kept. This includes those in a disk image
+  (`.dmg`), which `7zz` alone would write to files such as `name:com.apple.provenance`. Zip files
+  from the Finder can have them in a `__MACOSX` folder, which is extracted like any other folder.
 - Some other tools store such attributes in `._` files next to the originals. Inside an app they
   make the signature invalid, and this program does not merge them.
 - Folders without write permission for the owner get it during extraction.

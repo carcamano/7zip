@@ -32,7 +32,8 @@ fn args<const N: usize>(items: [&str; N]) -> Vec<OsString> {
 const PROGRESS_ONLY: [&str; 4] = ["-bso0", "-bse2", "-bsp1", "-sccUTF-8"];
 
 pub fn list(archive: &Path) -> Vec<OsString> {
-    let mut out = args(["l", "-slt", "-bso1", "-bse2", "-bsp0", "-sccUTF-8", "-spd", "--"]);
+    let mut out =
+        args(["l", "-slt", "-bso1", "-bse2", "-bsp0", "-sccUTF-8", "-sns-", "-spd", "--"]);
     out.push(archive.into());
     out
 }
@@ -51,11 +52,13 @@ pub fn test(archive: &Path) -> Vec<OsString> {
 ///
 /// `-snl-` leaves out symbolic links. The `links` module creates them after it has checked
 /// them, so `7zz` can never write through a link that came from the archive.
+/// `-sns-` leaves out the extended attributes in a disk image. Without it `7zz` writes each one to
+/// a file such as `name:com.apple.provenance`, which breaks the signature of an app.
 /// `-aou` renames an item when the archive has two with the same name.
 pub fn extract(archive: &Path, names: &[&str], list_file: &Path) -> Result<Vec<OsString>> {
     let mut out = args(["x"]);
     out.extend(args(PROGRESS_ONLY));
-    out.extend(args(["-snl-", "-aou", "-spd", "-ssc"]));
+    out.extend(args(["-snl-", "-sns-", "-aou", "-spd", "-ssc"]));
     out.push(format!("-o{OUTPUT}").into());
     with_names(&mut out, archive, names.iter().map(OsStr::new), list_file)?;
     Ok(out)
@@ -63,7 +66,7 @@ pub fn extract(archive: &Path, names: &[&str], list_file: &Path) -> Result<Vec<O
 
 /// Writes the contents of the named items to the standard output, one after the other.
 pub fn contents(archive: &Path, names: &[&str], list_file: &Path) -> Result<Vec<OsString>> {
-    let mut out = args(["x", "-so", "-bse2", "-bsp0", "-sccUTF-8", "-spd", "-ssc"]);
+    let mut out = args(["x", "-so", "-bse2", "-bsp0", "-sccUTF-8", "-sns-", "-spd", "-ssc"]);
     with_names(&mut out, archive, names.iter().map(OsStr::new), list_file)?;
     Ok(out)
 }

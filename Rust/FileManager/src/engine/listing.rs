@@ -5,7 +5,8 @@
 //!
 //! The listing has a part for the archive, which starts with `--`, then a line of ten
 //! hyphens, and then a block of `Name = value` lines for each item. A value with several
-//! lines, such as a comment, is written between a line `{` and a line `}`.
+//! lines, such as a comment, is written between a line `{` and a line `}`. A format for only one
+//! file, such as xz, has no name for it, so its block has no `Path` line.
 //!
 //! The listing is only information for the window. An archive can contain text that imitates
 //! it, so extraction does not trust it: see the `links` and `merge` modules.
@@ -101,6 +102,8 @@ struct ListingParser {
     line: Vec<u8>,
     section: Section,
     archive: Archive,
+    /// The file name of the innermost archive.
+    archive_name: String,
     /// The last line was `Name = ` without a value.
     empty_value: bool,
     in_braces: bool,
@@ -161,6 +164,8 @@ impl ListingParser {
                     self.value_is_problem = matches!(name, "ERROR" | "WARNING");
                     if name == "Type" {
                         self.archive.format = value.to_owned();
+                    } else if name == "Path" {
+                        self.archive_name = value.rsplit('/').next().unwrap_or(value).to_owned();
                     } else if self.value_is_problem {
                         self.add_problem(value);
                     }
@@ -193,7 +198,12 @@ impl ListingParser {
             return;
         }
         if !self.in_entry {
-            return;
+            if !self.archive.entries.is_empty() {
+                return;
+            }
+            self.in_entry = true;
+            let path = default_name(&self.archive_name, &self.archive.format);
+            self.archive.entries.push(Entry { path, ..Entry::default() });
         }
         let Some(entry) = self.archive.entries.last_mut() else { return };
         match name {
@@ -220,6 +230,23 @@ impl ListingParser {
             }
             _ => {}
         }
+    }
+}
+
+/// The name that `7zz` gives to an item without one, see `CPP/7zip/UI/Common/DefaultName.cpp`.
+fn default_name(archive: &str, format: &str) -> String {
+    let dot = archive.rfind('.').filter(|dot| *dot > 0);
+    let (stem, extension) = dot.map_or((archive, ""), |dot| (&archive[..dot], &archive[dot + 1..]));
+    let added = match (format, extension.to_lowercase().as_str()) {
+        ("bzip2", "tbz" | "tbz2") | ("xz", "txz") | ("zstd", "tzst") | ("Z", "taz") => ".tar",
+        _ if dot.is_none() => "~",
+        _ => "",
+    };
+    let name = format!("{stem}{added}");
+    let name = name.trim_end_matches([' ', '\n', '\t']);
+    match format {
+        "AVB" | "QCOW" | "Sparse" | "VDI" | "VHD" | "VHDX" | "VMDK" => format!("{name}.img"),
+        _ => name.to_owned(),
     }
 }
 
@@ -281,6 +308,34 @@ Warnings: 1\n";
         let archive = parse(text, 100);
         assert_eq!(archive.format, "7z");
         assert_eq!(archive.entries.len(), 1);
+    }
+
+    #[test]
+    fn an_item_without_a_name() {
+        let list = |path: &str, format: &str| {
+            let text = format!(
+                "--\nPath = {path}\nType = {format}\n\n----------\nSize = \nPacked Size = 7\n\n\
+                 Size = 1\nWarnings: 1\n"
+            );
+            let entries = parse(&text, 100).entries;
+            assert_eq!(entries.len(), 1);
+            assert_eq!((entries[0].size, entries[0].packed), (None, Some(7)));
+            entries[0].path.clone()
+        };
+        // 7-Zip 26.06 extracts files with these names.
+        for (path, format, expected) in [
+            ("/x.y/p.tar.xz", "xz", "p.tar"),
+            ("/x/q.txz", "xz", "q.tar"),
+            ("/x/q.tbz2", "bzip2", "q.tar"),
+            ("/x/Up.TAR.BZ2", "bzip2", "Up.TAR"),
+            ("/x.y/noext", "bzip2", "noext~"),
+            ("/x/weird.dat", "xz", "weird"),
+            ("/x/dot.", "xz", "dot"),
+            ("/x/sp .xz", "xz", "sp"),
+            ("/x/disk.vhd", "VHD", "disk.img"),
+        ] {
+            assert_eq!(list(path, format), expected);
+        }
     }
 
     #[test]

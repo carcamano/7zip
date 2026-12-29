@@ -918,6 +918,88 @@ fn quarantine_is_copied() {
 }
 
 #[test]
+fn archives_of_one_file_without_a_name() {
+    let temp = Temp::new();
+    let source = temp.write("a.tar", tar(&[tar_item("file", b'0', "", b"contents")]));
+    let program = engine().program;
+    for (name, format, item) in [
+        ("a.tar.xz", "xz", "a.tar"),
+        ("b.txz", "xz", "b.tar"),
+        ("a.tar.bz2", "bzip2", "a.tar"),
+        ("b.tbz2", "bzip2", "b.tar"),
+        ("text.bz2", "bzip2", "text"),
+        ("plain", "bzip2", "plain~"),
+    ] {
+        let path = temp.path(name);
+        let kind = format!("-t{format}");
+        assert!(tool!(program.to_str().unwrap(), "a", &kind, "-sae", "--", &path, &source));
+        let archive = open(&path);
+        let paths: Vec<&str> = archive.entries.iter().map(|entry| entry.path.as_str()).collect();
+        assert_eq!(paths, [item], "{name}");
+        let out = temp.path(&format!("out {name}"));
+        let selection = Selection::Items { folder: String::new(), paths: vec![item.into()] };
+        extract(&archive, selection, &out).unwrap();
+        assert_eq!(names(&out), [item]);
+        assert_eq!(fs::read(out.join(item)).unwrap(), fs::read(&source).unwrap());
+    }
+}
+
+#[test]
+fn an_app_in_a_disk_image_still_has_a_valid_signature() {
+    let temp = Temp::new();
+    let app = signed_app(&temp);
+    fs::create_dir(temp.path("in")).unwrap();
+    fs::rename(&app, temp.path("in/Test.app")).unwrap();
+    let info = temp.path("in/Test.app/Contents/Info.plist");
+    let link = temp.path("in/Test.app/Contents/Frameworks/Some.framework/Some");
+    for path in [&info, &link] {
+        assert!(tool!("/usr/bin/xattr", "-w", "-s", "com.example.note", "text", path));
+    }
+    for system in ["APFS", "HFS+"] {
+        let image = temp.path(&format!("{system}.dmg"));
+        let source = temp.path("in");
+        assert!(tool!(
+            "/usr/bin/hdiutil",
+            "create",
+            "-quiet",
+            "-fs",
+            system,
+            "-volname",
+            "Disk",
+            "-srcfolder",
+            &source,
+            &image
+        ));
+        let archive = open(&image);
+        assert!(archive.entries.iter().any(|entry| entry.path.ends_with("Contents/Info.plist")));
+        let out = temp.path(&format!("out {system}"));
+        let summary = extract(&archive, Selection::Everything, &out).unwrap();
+        assert!(summary.refused_links.is_empty(), "{summary:?}");
+        // The list and the extracted files agree.
+        let mut listed: Vec<PathBuf> =
+            archive.entries.iter().map(|entry| out.join(&entry.path)).collect();
+        let mut found = Vec::new();
+        all_items(&out, &mut found);
+        listed.sort();
+        found.sort();
+        assert_eq!(listed, found, "{system}");
+        assert!(!found.iter().any(|path| path.to_string_lossy().contains(":com.")));
+        let app = found.iter().find(|path| path.ends_with("Test.app")).unwrap();
+        assert!(has_valid_signature(app), "{system}");
+    }
+}
+
+fn all_items(dir: &Path, found: &mut Vec<PathBuf>) {
+    for item in fs::read_dir(dir).unwrap() {
+        let item = item.unwrap();
+        found.push(item.path());
+        if item.file_type().unwrap().is_dir() {
+            all_items(&item.path(), found);
+        }
+    }
+}
+
+#[test]
 fn archives_in_several_parts() {
     let temp = Temp::new();
     let text: String = (0..20_000).map(|n| format!("{} ", n * 7919 % 10_007)).collect();
