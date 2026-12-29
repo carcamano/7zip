@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<!-- The same logo for 32 pixels, with frames and stems on whole pixels. -->
+<rect x="2" y="2" width="28" height="28" rx="6.3" fill="#b4b4b4"/>
+<rect x="2.25" y="2.25" width="27.5" height="27.5" rx="6.05" fill="#f6f6f6"/>
+<path d="M3 8H15V12H29V24H3Z"/>
+<path fill="#fff" d="M15 12.5H28.6V23.5H15Z"/>
+<g transform="translate(2.527 2.642) scale(0.0525)">
+  <path fill="#fff" transform="translate(0 -7)" d="M36.8 128.5H203.6V162C179.9 186.3 120.7 263 117.8 371.7H70.9C73 279.9 120.9 204 147.4 172.1H36.8Z"/>
+  <path d="M247.7 197.6H334.7V225L269.4 342.1H337V371.7H240.4V339.5L302.7 227.1H247.7Z"/>
+  <path d="M351.6 197.6H375.8V371.7H351.6Z"/>
+  <path fill-rule="evenodd" transform="translate(-8 0)" d="M398.4 197.6H452.1C475.9 197.6 489.7 218.5 489.7 250.5C489.7 287.2 474.1 306 447.6 306H422.6V371.7H398.4ZM422.6 227.1V276.5H431.3C444 276.5 464.8 279.5 464.8 250.5C464.8 245 463.5 240 461 235.7C457.5 230.2 452.5 227.1 444 227.1Z"/>
+</g>
+</svg>

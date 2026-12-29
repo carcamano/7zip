@@ -1,0 +1,34 @@
+[package]
+name = "sevenzip-mac-gui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Unofficial macOS window for an installed 7zz program"
+license = "LGPL-2.1-or-later"
+publish = false
+
+[lib]
+name = "sevenzip_mac_gui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sevenzip-mac-gui"
+path = "src/main.rs"
+
+[dependencies]
+# Window, widgets, drag and drop, accessibility tree.
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "glow", "system_fonts"] }
+# mkdtemp, renamex_np, extended attributes, signals.
+libc = "0.2"
+# Native menu bar.
+muda = { version = "0.22", default-features = false }
+# The event for files that the Finder opens. eframe and muda use these crates too.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSNotification", "NSString", "NSURL"] }
+# Native open panels.
+rfd = { version = "0.18", default-features = false }
+
+[profile.release]
+lto = "thin"
+strip = true
