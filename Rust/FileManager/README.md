@@ -1,0 +1,119 @@
+# Front End for 7zz
+
+A macOS window for the `7zz` program of 7-Zip, written in Rust.
+
+It is an unofficial front end and not a release of the 7-Zip project. It does not contain
+the 7-Zip engine: it starts the `7zz` program that is already installed, as a separate
+process. Nothing in the C and C++ code of 7-Zip was changed for it.
+
+## What it does
+
+- opens every archive that `7zz` can read, and shows its folders;
+- extracts everything or only the selected items;
+- creates 7z and zip archives, with compression level and password;
+- tests an archive, with progress and a cancel button;
+- accepts files that are dropped on the window: one archive is opened, other files start a
+  new archive.
+
+## Build
+
+You need macOS 11 or later, Rust 1.95 or later and the Command Line Tools
+(`xcode-select --install`). Xcode is not needed.
+
+    ./make-app.sh
+
+This makes `target/Front End for 7zz.app` with an ad-hoc signature, for use on the same Mac.
+
+The app needs `7zz`, from <https://7-zip.org> or with `brew install sevenzip`. It looks in the
+usual folders (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, `~/bin`,
+`~/.local/bin`) and in `PATH`. For another place use *File > Choose 7zz…*. It was tested with
+7-Zip 26.06.
+
+## Tests
+
+    cargo test
+    cargo clippy --all-targets -- -D warnings
+    cargo fmt --check
+
+The tests in `tests/` use the installed `7zz`. The tests in `tests/window.rs` use the window
+without a screen.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| ⌘O, ⌘N | open an archive, create an archive |
+| ⌘E, ⇧⌘E, ⌘T | extract all, extract the selected items, test |
+| arrows, Page Up, Page Down, Home, End | move in the list, with ⇧ to select a range |
+| Return or ⌘↓, Backspace or ⌘↑ | open a folder, go to the enclosing folder |
+| ⌘A | select all |
+
+## How it works
+
+`src/engine` starts `7zz`, reads its output and handles files. It does not know the window.
+`src/ui` is the window. All text for the user is in `src/ui/text.rs`.
+
+**Names.** `7zz` is started without a shell. Names come after `--`, or quoted in a list file if
+there are many, and wildcards are off (`-spd`).
+
+**Passwords.** A password is written to the standard input of `7zz`. It is never an argument,
+where other programs could see it, and it is not saved.
+
+**Extraction.** `7zz` extracts to a private folder next to the destination. The result is moved
+into place only when it is complete, so a cancelled operation leaves nothing behind. Existing
+items are replaced only if the user says so.
+
+**Symbolic links.** By default `7zz` does not create a link that passes through another link.
+All macOS frameworks have such links, so a zipped app can be incomplete after extraction.
+The switch `-snld20` allows these links, but dangerous ones too. This program uses neither
+way. `7zz` extracts no links (`-snl-`), and the program adds them afterwards. It keeps only
+links that stay inside the extracted items when every step is followed.
+
+**Quarantine.** If the archive has the attribute `com.apple.quarantine`, which macOS gives to
+downloaded files, the extracted files get it too. So Gatekeeper still checks them.
+
+## Known limits
+
+- `7zz` lists a line break in a name as `_`. Such an item can be extracted with the whole
+  archive or with its folder, but not on its own.
+- `7zz` accepts only ASCII passwords for new zip archives.
+- Absolute links are not created. The program reports each link that it leaves out.
+- A `.tar.gz` file shows the `.tar` file inside it, as in 7-Zip. Extract it first.
+- Extended attributes other than quarantine are not kept. Zip files from the Finder can have
+  them in a `__MACOSX` folder, which is extracted like any other folder.
+- Folders without write permission for the owner get it during extraction.
+- If the program is killed, a hidden folder `.7zz-frontend-…` can stay next to the
+  destination. It can be deleted.
+
+## License
+
+GNU LGPL 2.1 or later, like 7-Zip. See `DOC/License.txt` and `DOC/copying.txt`.
+
+The program uses these crates directly:
+
+| Crate | Reason | License |
+|---|---|---|
+| eframe (egui) | window, widgets, drag and drop, accessibility | MIT or Apache-2.0 |
+| rfd | open panels of macOS | MIT |
+| muda | menu bar of macOS | MIT or Apache-2.0 |
+| libc | system calls for rename, attributes, signals | MIT or Apache-2.0 |
+
+All crates in the macOS build, by license. Each one can be used in a program under the LGPL.
+Crates that are only under Apache-2.0 fit version 3 of the LGPL, which "or later" allows.
+
+| License | Crates |
+|---|---|
+| Apache-2.0 OR MIT | accesskit, accesskit_consumer, accesskit_macos, adler32furious, ahash, arboard, arrayvec, autocfg, bitflags, cfg-if, cgl, color, core-foundation, core-foundation-sys, core-graphics, core-graphics-types, crc32fast, crossbeam-channel, crossbeam-utils, document-features, ecolor, eframe, egui, egui-winit, egui_glow, egui_system_font_provider, either, emath, epaint, euclid, fdeflate, fearless_simd, fearless_simd_macros, flate2, font-types, fontique, foreign-types, foreign-types-macros, foreign-types-shared, getrandom, glifo, guillotiere, half, hashbrown, image, itertools, keyboard-types, kurbo, libc, linebender_resource_handle, litrs, lock_api, log, memmap2, muda, nohash-hasher, num-traits, once_cell, parking_lot, parking_lot_core, parlance, peniko, pin-project-lite, png, poll-promise, polycool, proc-macro2, profiling, quick-error, quote, read-fonts, scopeguard, serde, serde_core, serde_derive, sirocco, skrifa, smallvec, smol_str, stable_deref_trait, static_assertions, syn, sys-locale, thiserror, thiserror-impl, unicode-script, unicode-segmentation, uuid, vello_common, vello_cpu, version_check, web-time, weezl |
+| MIT | block2, cfg_aliases, dispatch, fax, glutin-winit, harfrust, objc-sys, objc2, objc2-app-kit, objc2-core-data, objc2-core-image, objc2-encode, objc2-foundation, objc2-metal, objc2-quartz-core, rfd, simd-adler32, synstructure, tiff, tracing, tracing-attributes, tracing-core |
+| Apache-2.0 OR MIT OR Zlib | bytemuck, bytemuck_derive, cursor-icon, dispatch2, glow, miniz_oxide, objc2-app-kit, objc2-core-foundation, objc2-core-graphics, objc2-core-text, objc2-io-surface, objc2-uniform-type-identifiers, raw-window-handle, zune-core, zune-jpeg |
+| Apache-2.0 | accesskit_winit, glutin, unicode-general-category, winit |
+| Unicode-3.0 | yoke, yoke-derive, zerofrom, zerofrom-derive |
+| Zlib | foldhash, zlib-rs |
+| Apache-2.0 OR BSD-3-Clause | moxcms, pxfm |
+| (MIT OR Apache-2.0) AND Unicode-3.0 | unicode-ident, unicode-properties |
+| Apache-2.0 OR BSD-2-Clause OR MIT | zerocopy, zerocopy-derive |
+| 0BSD OR Apache-2.0 OR MIT | adler2 |
+| MIT OR Unlicense | byteorder-lite |
+| Apache-2.0 AND MIT | dpi |
+| ISC | libloading |
+| Apache-2.0 OR GPL-2.0-only | self_cell |
