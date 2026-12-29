@@ -123,13 +123,6 @@ pub fn classify(code: Option<i32>, stderr: &str, password_given: bool) -> Error 
         return if password_given { Error::WrongPassword } else { Error::PasswordRequired };
     }
     let detail = summarize(stderr);
-    if ITEM_WRONG_PASSWORD_OR_DAMAGED.iter().any(|message| has(message)) {
-        return if password_given {
-            Error::WrongPasswordOrDamaged(detail)
-        } else {
-            Error::PasswordRequired
-        };
-    }
     if has("Cannot open the file as archive")
         || has("Open ERROR: Cannot open the file as [")
         || stderr.lines().any(|line| {
@@ -138,7 +131,18 @@ pub fn classify(code: Option<i32>, stderr: &str, password_given: bool) -> Error 
     {
         return Error::NotArchive(detail);
     }
-    if code == Some(2) && !has("System ERROR:") {
+    let end: Vec<&str> = stderr.lines().skip_while(|line| !is_end_of_run(line)).collect();
+    if !end.is_empty() {
+        return Error::Failed(summarize(&end.join("\n")));
+    }
+    if code == Some(2) {
+        if ITEM_WRONG_PASSWORD_OR_DAMAGED.iter().any(|message| has(message)) {
+            return if password_given {
+                Error::WrongPasswordOrDamaged(detail)
+            } else {
+                Error::PasswordRequired
+            };
+        }
         if DAMAGED.iter().any(|message| has(message)) {
             return Error::Damaged(detail);
         }
@@ -151,6 +155,30 @@ pub fn classify(code: Option<i32>, stderr: &str, password_given: bool) -> Error 
         return Error::Failed(format!("7zz stopped with {code}."));
     }
     Error::Failed(detail)
+}
+
+/// Whether `7zz` stopped the whole run with this message, so later items are missing too.
+///
+/// It then prints the system error, or the absolute path of the archive, directly after the
+/// prefix. A message about one item has a text of its own there.
+fn is_end_of_run(line: &str) -> bool {
+    const MESSAGES: [&str; 9] = [
+        "errno=",
+        "E_",
+        "STG_E_",
+        "CLASS_E_",
+        "Can't allocate required memory",
+        "Memory usage limit was exceeded",
+        "Internal Error",
+        "System ERROR:",
+        "/",
+    ];
+    let message = line.strip_prefix("ERROR: ").unwrap_or(line);
+    // An unknown system error has eight digits. An unknown error of an item has fewer.
+    let is_code = |code: &str| code.len() == 8 && code.bytes().all(|b| b.is_ascii_hexdigit());
+    line.trim_end() == "ERROR:"
+        || MESSAGES.iter().any(|text| message.starts_with(text))
+        || message.strip_prefix("Error #").is_some_and(is_code)
 }
 
 /// Keeps the first lines of a message; one damaged archive can produce thousands.
@@ -213,6 +241,34 @@ mod tests {
         ] {
             assert!(matches!(classify(Some(2), text, false), Error::Incomplete(_)), "{text}");
         }
+    }
+
+    #[test]
+    fn a_stopped_run_is_not_a_problem_with_some_items() {
+        for end in [
+            "ERROR: errno=27 : File too large",
+            "ERROR: Can't allocate required memory!",
+            "ERROR: E_FAIL : Unspecified error",
+            "ERROR: Error #80004005",
+            "ERROR:\nsome exception",
+            "System ERROR:\nerrno=28 : No space left on device",
+            "ERROR: /tmp/a.zip\n\nerrno=5 : Input/output error",
+        ] {
+            for before in [
+                "",
+                "ERROR: CRC Failed : a\n",
+                "ERROR: Wrong password : a\n",
+                "ERROR: Unsupported Method : a\n",
+            ] {
+                let error = classify(Some(2), &format!("{before}\n{end}\n"), true);
+                let Error::Failed(detail) = error else { panic!("{before}{end}: {error:?}") };
+                assert!(detail.starts_with(end.lines().next().unwrap()), "{detail}");
+            }
+        }
+        let item = "ERROR: Error #10 : errno=27";
+        assert!(matches!(classify(Some(2), item, true), Error::Incomplete(_)));
+        let item = "ERROR: CRC Failed : a";
+        assert!(matches!(classify(Some(8), item, true), Error::Failed(_)));
     }
 
     #[test]

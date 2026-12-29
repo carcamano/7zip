@@ -66,7 +66,8 @@ shows the message of `7zz`.
 **Problems with some items.** Damaged data, an unsupported method or a name that is too long can
 affect only a part of an archive. The window shows which items `7zz` reported, and offers to keep
 the files that could be extracted. It calls the archive damaged only if `7zz` found an error in
-the data.
+the data. If `7zz` stops before the end, for example because a file is too large for the disk, the
+extraction fails and nothing is kept, because the remaining files are missing.
 
 **Extraction.** `7zz` extracts to a private folder next to the destination. The result is moved
 into place only when it is complete, so a cancelled operation leaves nothing behind. Existing

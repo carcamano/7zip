@@ -551,6 +551,40 @@ fn an_unsupported_method_is_not_damage() {
 }
 
 #[test]
+fn an_extraction_that_stops_early_leaves_nothing_behind() {
+    let temp = Temp::new();
+    for name in ["f1", "f2", "f4", "f5"] {
+        temp.write(&format!("in/{name}"), name);
+    }
+    temp.write("in/f3", vec![b'x'; 400_000]);
+    let output = temp.path("a.zip");
+    create(&request(vec![temp.path("in")], output.clone()));
+    // A limit for the size of a file, like that of a FAT32 disk.
+    let script = format!(
+        "#!/bin/sh\ntrap '' XFSZ\nulimit -f 100\nexec '{}' \"$@\"\n",
+        engine().program.display()
+    );
+    let program = temp.write("bin/7zz", script);
+    fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+
+    let request = ExtractRequest {
+        archive: &open(&output),
+        password: None,
+        selection: Selection::Everything,
+        destination: temp.path("out"),
+    };
+    let mut decisions = answers(None);
+    decisions.keep_damaged = true;
+    let result = Engine { program }.extract(&request, &mut decisions, &no_cancel(), |_| {});
+    assert!(
+        matches!(&result, Err(Error::Failed(text)) if text.contains("File too large")),
+        "{result:?}"
+    );
+    assert!(decisions.problem.is_none());
+    assert_eq!(names(&temp.0), ["a.zip", "bin", "in"]);
+}
+
+#[test]
 fn a_damaged_encrypted_link_does_not_stop_the_extraction() {
     let temp = Temp::new();
     temp.write("in/file", "good");
